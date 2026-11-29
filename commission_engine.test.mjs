@@ -63,6 +63,10 @@ function paidClient(email, at = '2026-09-01T10:00:00.000Z') {
     status: 'approved',
     paymentClaimed: true,
     paymentClaimedAt: at,
+    // Fail-closed commission engine requires a real Super Admin payment mark.
+    paymentVerified: true,
+    paymentVerifiedAt: at,
+    paymentVerifiedSource: 'admin',
   };
 }
 

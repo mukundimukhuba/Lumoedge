@@ -20,10 +20,22 @@ export function sessionLooksLicensed(session) {
   return Boolean(key);
 }
 
-/** True when this email has a real payment mark (not sync-spoof). */
+/** True when this email has a real payment mark (not sync-spoof / not rejected). */
 export function rowIsPaid(row) {
   if (!row || row.paymentVerified !== true) return false;
   if (isSpoofedVerify(row)) return false;
+  const status = String(row.status || row.subscriptionStatus || '')
+    .trim()
+    .toLowerCase();
+  // Explicit Super Admin rejection / cancel always wins over a stale paid flag.
+  if (
+    status === 'rejected' ||
+    status === 'declined' ||
+    status === 'cancelled' ||
+    status === 'canceled'
+  ) {
+    return false;
+  }
   return true;
 }
 

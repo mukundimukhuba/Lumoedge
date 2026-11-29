@@ -869,8 +869,11 @@ export async function handleApi(req, res, pathname) {
       }
       const approving = String(body.status || '').toLowerCase() === 'approved';
       const markingPaid = body?.paymentVerified === true;
-      // Public clients must never self-approve / self-mark paid.
-      if (approving || markingPaid || body?.paymentVerified === true) {
+      const rejecting =
+        String(body.status || '').toLowerCase() === 'rejected' ||
+        String(body.status || '').toLowerCase() === 'declined';
+      // Public clients must never self-approve / self-mark paid / self-reject.
+      if (approving || markingPaid || rejecting || body?.paymentVerified === true) {
         const admin = await authorizePortalAdmin(req);
         if (!admin.ok) {
           json(res, 401, { ok: false, error: 'unauthorized' });
@@ -885,7 +888,12 @@ export async function handleApi(req, res, pathname) {
             status: 'approved',
           }
         : { ...body };
-      if (approving || markingPaid || patch.paymentVerified === true) {
+      if (rejecting) {
+        patch.status = 'rejected';
+        patch.paymentVerified = false;
+        patch.revokePaymentVerified = true;
+        patch.subscriptionStatus = 'declined';
+      } else if (approving || markingPaid || patch.paymentVerified === true) {
         patch.status = 'approved';
         patch.paymentVerified = true;
         patch.paymentClaimed = true;

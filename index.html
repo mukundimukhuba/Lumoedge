@@ -17,11 +17,15 @@
           ];
           var path = String(location.pathname || '');
           var onAuth = path === '/' || path.indexOf('/admin/login') === 0 || path.indexOf('/admin/register') === 0;
-          if (onAuth || localStorage.getItem('ub-web/lumo-purge-v17') !== '1') {
+          // One-shot size-capped clear (not an endless purge ladder). Auth routes
+          // always drop heavy vault/roster blobs that historically froze iPhone.
+          if (onAuth || localStorage.getItem('ub-web/lumo-purge-v18') !== '1') {
             for (var i = 0; i < heavy.length; i++) {
               try { localStorage.removeItem(heavy[i]); } catch (e) {}
             }
-            localStorage.setItem('ub-web/lumo-purge-v17', '1');
+            try { localStorage.removeItem('ub-web/lumo-purge-v7'); } catch (e) {}
+            try { localStorage.removeItem('ub-web/lumo-purge-v17'); } catch (e) {}
+            localStorage.setItem('ub-web/lumo-purge-v18', '1');
           }
           // Huge custom logos as data-URLs lock Mobile Safari while typing.
           try {
@@ -222,8 +226,8 @@
       }
       #boot-shell.needs-reload button { display: inline-flex; }
     </style>
-    <!-- Critical path only — do not preload firebase/mentorMedia/mt5 (they froze first paint). -->
-    <script type="module" crossorigin src="/assets/index-BN3mw-paywall23.js?v=license1"></script>
+    <!-- Critical path only — never preload firebaseDb/mentorMedia/mt5 (they froze first paint). -->
+    <script type="module" crossorigin src="/assets/index-BN3mw-paywall23.js?v=stability1"></script>
     <link rel="modulepreload" crossorigin href="/assets/react-B8IZ02wI.js">
     <link rel="modulepreload" crossorigin href="/assets/apiBase-CDudBPOx.js">
     <link rel="stylesheet" crossorigin href="/assets/index-cH0ycvl_.css?v=typefix1">
