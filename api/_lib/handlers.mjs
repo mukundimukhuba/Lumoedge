@@ -21,6 +21,13 @@ import { handleLicenseRoutes, loadFirebaseVault } from './licenseRoutes.mjs';
 import { handleCommissionRoutes } from './commissionRoutes.mjs';
 import { tryQualifyCommission, tryReverseCommission } from './commissionEngine.mjs';
 import { matchSuperPassword, mintAdminSession, SUPER_LOGIN, corsAllowHeaders } from './adminSession.mjs';
+import {
+  isAccessLocked,
+  isClientPaymentBypassBody,
+  isPathBlockedForWrites,
+  isSessionLicenseBypassBody,
+  maintenancePayload,
+} from './accessLock.mjs';
 
 /** Never let a Firebase fallback read/write hang a request — fail fast instead. */
 function withTimeout(promise, ms = 4000) {
@@ -115,6 +122,11 @@ export async function handleApi(req, res, pathname) {
     return true;
   }
 
+  if (isPathBlockedForWrites(req.method, pathname)) {
+    json(res, 503, maintenancePayload());
+    return true;
+  }
+
   try {
     if (pathname === '/api/github-deploy' && req.method === 'POST') {
       const { handleGithubDeploy } = await import('./githubDeploy.mjs');
@@ -128,6 +140,16 @@ export async function handleApi(req, res, pathname) {
         durable: hasDurableBackend(),
         backend,
         updatedAt: db.updatedAt || new Date().toISOString(),
+        accessLocked: isAccessLocked(),
+      });
+      return true;
+    }
+
+    if (pathname === '/api/access-status' && req.method === 'GET') {
+      json(res, 200, {
+        ok: true,
+        locked: isAccessLocked(),
+        ...(isAccessLocked() ? maintenancePayload() : {}),
       });
       return true;
     }
@@ -175,6 +197,10 @@ export async function handleApi(req, res, pathname) {
 
     if (pathname === '/api/clients' && req.method === 'POST') {
       const body = await readBody(req);
+      if (isAccessLocked() && isClientPaymentBypassBody(body)) {
+        json(res, 503, maintenancePayload());
+        return true;
+      }
       const { isRegistrationEmail, normalizeRegistrationEmail } = await import(
         './registrationEmail.mjs'
       );
@@ -217,6 +243,10 @@ export async function handleApi(req, res, pathname) {
     if (pathname.startsWith('/api/clients/') && req.method === 'PATCH') {
       const id = decodeURIComponent(pathname.replace('/api/clients/', ''));
       const body = await readBody(req);
+      if (isAccessLocked() && isClientPaymentBypassBody(body)) {
+        json(res, 503, maintenancePayload());
+        return true;
+      }
       const fbUpdated = await firebasePatchClientById(id, body);
       if (!fbUpdated) {
         json(res, 404, { error: 'Client not found in Firebase', id, table: 'lumo/clients' });
@@ -483,6 +513,10 @@ export async function handleApi(req, res, pathname) {
     if (pathname.startsWith('/api/sessions/') && req.method === 'PUT') {
       const email = decodeURIComponent(pathname.replace('/api/sessions/', '')).toLowerCase();
       const body = await readBody(req);
+      if (isAccessLocked() && isSessionLicenseBypassBody(body)) {
+        json(res, 503, maintenancePayload());
+        return true;
+      }
       const { db, sha } = await loadDb();
       const prev = db.sessions?.[email];
       db.sessions = {

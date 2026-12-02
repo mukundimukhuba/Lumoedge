@@ -378,6 +378,13 @@ export default async function handler(req, res) {
     if (pathname === '/api/') pathname = '/api';
 
     const method = String(req.method || '').toUpperCase();
+
+    const { isPathBlockedForWrites, maintenancePayload } = await import('./_lib/accessLock.mjs');
+    if (isPathBlockedForWrites(method, pathname)) {
+      send(res, 503, maintenancePayload());
+      return;
+    }
+
     const githubEvent = String(req.headers['x-github-event'] || '');
     if (pathname === '/api/github-deploy' && (method === 'POST' || githubEvent)) {
       const { handleGithubDeploy } = await import('./_lib/githubDeploy.mjs');
