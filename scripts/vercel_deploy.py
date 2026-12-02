@@ -74,15 +74,11 @@ def walk_add(local_root, deploy_root):
 
 for name in (
     "index.html",
-    "lumo-logo.png",
-    "lumo-logo-192.png",
-    "lumo-logo-email.png",
     "vercel.json",
     "package.json",
 ):
     add(os.path.join(ROOT, name), name)
 
-walk_add(os.path.join(ROOT, "assets"), "assets")
 walk_add(os.path.join(ROOT, "api"), "api")
 
 print(f"Total files: {len(file_specs)}")

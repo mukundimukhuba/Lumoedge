@@ -2,17 +2,16 @@
   "regions": ["cpt1"],
   "outputDirectory": ".",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api?__path=$1" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/api/(.*)", "destination": "/api?__path=$1" }
   ],
   "functions": {
     "api/index.js": {
-      "memory": 1024,
-      "maxDuration": 60
+      "memory": 128,
+      "maxDuration": 10
     },
     "api/[...path].js": {
-      "memory": 1024,
-      "maxDuration": 60
+      "memory": 128,
+      "maxDuration": 10
     }
   }
 }
