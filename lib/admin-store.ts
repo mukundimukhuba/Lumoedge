@@ -306,6 +306,7 @@ export function loadAdminState(): AdminState {
 export function saveAdminState(state: AdminState) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(state));
+  window.dispatchEvent(new Event("lumoedge-admin-changed"));
 }
 
 export function patchAdminState(
@@ -342,6 +343,83 @@ export function newLicenseKey(input: {
     createdAt: new Date().toISOString(),
     status: "active",
   };
+}
+
+export function newSubscriber(input: {
+  name: string;
+  email: string;
+  status?: SubscriberStatus;
+  mentorId?: string | null;
+}): Subscriber {
+  return {
+    id: id("sub"),
+    name: input.name,
+    email: input.email,
+    status: input.status ?? "pending",
+    approvedAt: new Date().toISOString(),
+    mentorId: input.mentorId ?? null,
+  };
+}
+
+/** Find subscription row by email (case-insensitive). */
+export function findSubscriberByEmail(email: string): Subscriber | null {
+  const needle = email.trim().toLowerCase();
+  if (!needle) return null;
+  return (
+    loadAdminState().subscribers.find(
+      (subscriber) => subscriber.email.trim().toLowerCase() === needle,
+    ) ?? null
+  );
+}
+
+/**
+ * Create or refresh an access request as pending (unless already approved).
+ * Returns the resulting subscriber row.
+ */
+export function upsertAccessRequest(input: {
+  name: string;
+  email: string;
+}): Subscriber {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  let result: Subscriber | null = null;
+
+  patchAdminState((current) => {
+    const existing = current.subscribers.find(
+      (subscriber) => subscriber.email.trim().toLowerCase() === email,
+    );
+    if (existing) {
+      if (existing.status === "approved") {
+        result = { ...existing, name: name || existing.name, email };
+        return {
+          ...current,
+          subscribers: current.subscribers.map((subscriber) =>
+            subscriber.id === existing.id ? result! : subscriber,
+          ),
+        };
+      }
+      result = {
+        ...existing,
+        name: name || existing.name,
+        email,
+        status: "pending",
+        approvedAt: new Date().toISOString(),
+      };
+      return {
+        ...current,
+        subscribers: current.subscribers.map((subscriber) =>
+          subscriber.id === existing.id ? result! : subscriber,
+        ),
+      };
+    }
+    result = newSubscriber({ name, email, status: "pending" });
+    return {
+      ...current,
+      subscribers: [result, ...current.subscribers],
+    };
+  });
+
+  return result!;
 }
 
 export function newBrokerConnection(input: {

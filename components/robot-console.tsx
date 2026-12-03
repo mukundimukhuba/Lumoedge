@@ -8,6 +8,7 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
@@ -26,6 +27,34 @@ import {
   type ManagedEa,
   type TradePush,
 } from "@/lib/admin-store";
+
+function subscribeAccessStore(onChange: () => void) {
+  function onStorage(event: StorageEvent) {
+    if (
+      event.key === ACCESS_STORAGE_KEY ||
+      event.key === ADMIN_STORAGE_KEY ||
+      event.key === null
+    ) {
+      onChange();
+    }
+  }
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("lumoedge-access-changed", onChange);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("lumoedge-access-changed", onChange);
+  };
+}
+
+function getActivatedEaSnapshot(): string {
+  const ea = loadActivatedEa();
+  return ea ? JSON.stringify(ea) : "";
+}
+
+function getActivatedEaServerSnapshot(): string {
+  // Match pre-hydration client — ink shell only, never default Lumoedge hero
+  return "__pending__";
+}
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
 type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
@@ -2194,7 +2223,23 @@ export function RobotConsole() {
     trade: TradePush;
     eaName: string;
   } | null>(null);
-  const [hostedEa, setHostedEa] = useState<ManagedEa | null>(null);
+  // Avoid SSR/hydration flash of default Lumoedge when an EA session exists.
+  // Server + first hydration paint: ink shell. After mount: real EA or Lumoedge.
+  const isClient = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
+  const hostedEaJson = useSyncExternalStore(
+    subscribeAccessStore,
+    getActivatedEaSnapshot,
+    getActivatedEaServerSnapshot,
+  );
+  const hostedEa: ManagedEa | null =
+    !isClient || hostedEaJson === "__pending__" || hostedEaJson === ""
+      ? null
+      : (JSON.parse(hostedEaJson) as ManagedEa);
+  const sessionReady = isClient;
   const logoTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
     timer: null,
@@ -2215,25 +2260,6 @@ export function RobotConsole() {
       tap.timer = null;
     }, 700);
   }
-
-  useEffect(() => {
-    const boot = window.setTimeout(() => {
-      setHostedEa(loadActivatedEa());
-    }, 0);
-    const onStorage = (event: StorageEvent) => {
-      if (
-        event.key === ACCESS_STORAGE_KEY ||
-        event.key === ADMIN_STORAGE_KEY
-      ) {
-        setHostedEa(loadActivatedEa());
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.clearTimeout(boot);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
 
   useEffect(() => {
     if (!status) return;
@@ -2308,16 +2334,10 @@ export function RobotConsole() {
     stopEa();
     setTrackedBroker(null);
     setPendingTrade(null);
-    setHostedEa(null);
     setStatus(null);
     clearAccessSession();
     router.push("/sign-in");
   }
-
-  const consoleTitle = hostedEa?.name ?? "Lumoedge";
-  const consoleHeroSrc =
-    hostedEa?.imageDataUrl || "/media/robot-console-hero-v4.jpg";
-  const consoleHeroIsData = Boolean(hostedEa?.imageDataUrl);
 
   function onAction(id: Exclude<ActionId, "add">) {
     if (id === "start") {
@@ -2342,6 +2362,22 @@ export function RobotConsole() {
     }
     const action = ACTIONS.find((item) => item.id === id);
     flash(id, action?.hint ?? "");
+  }
+
+  const activeEa = sessionReady ? hostedEa : null;
+  const consoleTitle = activeEa?.name ?? "Lumoedge";
+  const consoleHeroSrc =
+    activeEa?.imageDataUrl || "/media/robot-console-hero-v4.jpg";
+  const consoleHeroIsData = Boolean(activeEa?.imageDataUrl);
+
+  if (!sessionReady) {
+    return (
+      <div
+        className="min-h-dvh bg-ink"
+        aria-busy="true"
+        aria-label="Loading console"
+      />
+    );
   }
 
   const shell =
@@ -2402,7 +2438,7 @@ export function RobotConsole() {
         <main className="relative z-10 flex flex-1 flex-col justify-end">
           <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
             <div className="flex flex-col items-center text-center">
-              {hostedEa ? (
+              {activeEa ? (
                 <button
                   type="button"
                   onClick={onBrandLogoTripleTap}
@@ -2412,7 +2448,7 @@ export function RobotConsole() {
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src={
-                      hostedEa.imageDataUrl ||
+                      activeEa.imageDataUrl ||
                       "/media/lumoedge-logo-robot.png"
                     }
                     alt=""
@@ -2518,21 +2554,21 @@ export function RobotConsole() {
       {eaRunning && !eaMenuOpen ? (
         <EaControlBubble
           onOpen={() => setEaMenuOpen(true)}
-          logoUrl={hostedEa?.imageDataUrl || trackedBroker?.logoUrl}
+          logoUrl={activeEa?.imageDataUrl || trackedBroker?.logoUrl}
         />
       ) : null}
       {eaMenuOpen ? (
         <EaControlMenu
           tradesRunning={tradesRunning}
           logLines={eaLog}
-          brandName={hostedEa?.name ?? "Lumoedge"}
-          logoUrl={hostedEa?.imageDataUrl || trackedBroker?.logoUrl}
+          brandName={activeEa?.name ?? "Lumoedge"}
+          logoUrl={activeEa?.imageDataUrl || trackedBroker?.logoUrl}
           onClose={() => setEaMenuOpen(false)}
           onScript={() => {
             setEaLog([
               "Script attached (stub).",
-              hostedEa
-                ? `${hostedEa.name} ready — local preview only.`
+              activeEa
+                ? `${activeEa.name} ready — local preview only.`
                 : "Host key pending — local preview only.",
               "Ready for trade signals.",
             ]);

@@ -3,7 +3,8 @@ import { AccessCover } from "@/components/access-cover";
 
 export const metadata: Metadata = {
   title: "Get access",
-  description: "Get access to Lumoedge — enter your details and license key.",
+  description:
+    "Request Lumoedge access, wait for Subscription approval, then enter a license key.",
 };
 
 export default function AccessPage() {

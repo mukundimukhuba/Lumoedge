@@ -13,9 +13,16 @@ import {
   saveAccessSession,
   type AccessSession,
 } from "@/lib/access-store";
-import type { LicenseKey, ManagedEa } from "@/lib/admin-store";
+import {
+  ADMIN_STORAGE_KEY,
+  findSubscriberByEmail,
+  upsertAccessRequest,
+  type LicenseKey,
+  type ManagedEa,
+  type SubscriberStatus,
+} from "@/lib/admin-store";
 
-type Step = "cover" | "license" | "activated";
+type Step = "cover" | "waiting" | "license" | "activated";
 
 export function AccessCover() {
   const router = useRouter();
@@ -29,6 +36,8 @@ export function AccessCover() {
   const [selectedKey, setSelectedKey] = useState<LicenseKey | null>(null);
   const [activatedEa, setActivatedEa] = useState<ManagedEa | null>(null);
   const [activatedCode, setActivatedCode] = useState<string | null>(null);
+  const [subscriptionStatus, setSubscriptionStatus] =
+    useState<SubscriberStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const logoTapRef = useRef<{ count: number; timer: number | null }>({
@@ -59,6 +68,15 @@ export function AccessCover() {
     }));
   }
 
+  function goToLicense(emailValue: string) {
+    setMatchedKeys(keysForEmail(emailValue));
+    setSelectedKey(null);
+    setLicenseInput("");
+    setSubscriptionStatus("approved");
+    setError(null);
+    setStep("license");
+  }
+
   useEffect(() => {
     const boot = window.setTimeout(() => {
       const session = loadAccessSession();
@@ -70,15 +88,64 @@ export function AccessCover() {
           setActivatedEa(ea);
           setActivatedCode(session.licenseCode);
           setStep("activated");
+          setHydrated(true);
+          return;
         }
-      } else if (session.email) {
-        setMatchedKeys(keysForEmail(session.email));
-        setStep("license");
+      }
+      if (session.email) {
+        const subscriber = findSubscriberByEmail(session.email);
+        setSubscriptionStatus(subscriber?.status ?? null);
+        if (subscriber?.status === "approved") {
+          goToLicense(session.email);
+        } else if (subscriber) {
+          setStep("waiting");
+        } else {
+          // Session exists but no subscription row yet — treat as waiting request
+          upsertAccessRequest({
+            name: session.name || "Applicant",
+            email: session.email,
+          });
+          setSubscriptionStatus("pending");
+          setStep("waiting");
+        }
       }
       setHydrated(true);
     }, 0);
     return () => window.clearTimeout(boot);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- boot once
   }, []);
+
+  // While waiting, watch Subscription status (admin approve → license)
+  useEffect(() => {
+    if (step !== "waiting") return;
+    const emailValue = normalizeEmail(email);
+    if (!emailValue) return;
+
+    function syncApproval() {
+      const subscriber = findSubscriberByEmail(emailValue);
+      const status = subscriber?.status ?? null;
+      setSubscriptionStatus(status);
+      if (status === "approved") {
+        goToLicense(emailValue);
+      }
+    }
+
+    syncApproval();
+    function onStorage(event: StorageEvent) {
+      if (event.key === ADMIN_STORAGE_KEY || event.key === null) {
+        syncApproval();
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("lumoedge-admin-changed", syncApproval);
+    const poll = window.setInterval(syncApproval, 1200);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("lumoedge-admin-changed", syncApproval);
+      window.clearInterval(poll);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- email/step drive the wait
+  }, [step, email]);
 
   function persistPartial(partial: Partial<AccessSession>) {
     const current = loadAccessSession();
@@ -106,10 +173,16 @@ export function AccessCover() {
       eaId: null,
       activatedAt: null,
     });
-    setMatchedKeys(keysForEmail(trimmedEmail));
-    setSelectedKey(null);
-    setLicenseInput("");
-    setStep("license");
+    const subscriber = upsertAccessRequest({
+      name: trimmedName,
+      email: trimmedEmail,
+    });
+    setSubscriptionStatus(subscriber.status);
+    if (subscriber.status === "approved") {
+      goToLicense(trimmedEmail);
+      return;
+    }
+    setStep("waiting");
   }
 
   function activateKey(key: LicenseKey) {
@@ -186,7 +259,15 @@ export function AccessCover() {
             type="button"
             onClick={() => {
               setError(null);
-              setStep(step === "activated" ? "license" : "cover");
+              if (step === "activated") {
+                setStep("license");
+                return;
+              }
+              if (step === "license" || step === "waiting") {
+                setStep("cover");
+                return;
+              }
+              setStep("cover");
             }}
             className="text-sm text-fog transition-colors hover:text-ivory"
           >
@@ -204,6 +285,15 @@ export function AccessCover() {
             onNameChange={setName}
             onEmailChange={setEmail}
             onSubmit={onCoverSubmit}
+            onLogoTripleTap={onLogoTripleTap}
+          />
+        ) : null}
+
+        {step === "waiting" ? (
+          <WaitingStep
+            name={name}
+            email={email}
+            status={subscriptionStatus}
             onLogoTripleTap={onLogoTripleTap}
           />
         ) : null}
@@ -312,6 +402,85 @@ function CoverStep({
   );
 }
 
+function WaitingStep({
+  name,
+  email,
+  status,
+  onLogoTripleTap,
+}: {
+  name: string;
+  email: string;
+  status: SubscriberStatus | null;
+  onLogoTripleTap: () => void;
+}) {
+  const declined = status === "declined";
+
+  return (
+    <div className="flex flex-1 flex-col">
+      <div className="flex flex-col items-center pt-6 text-center sm:pt-10">
+        <button
+          type="button"
+          onClick={onLogoTripleTap}
+          aria-label="Lumoedge logo"
+          className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-ink-elevated sm:h-40 sm:w-40"
+        >
+          <Image
+            src="/media/lumoedge-logo-robot.png"
+            alt=""
+            fill
+            priority
+            sizes="160px"
+            className="object-cover object-center"
+          />
+        </button>
+        <p className="mt-8 text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+          {declined ? "Access declined" : "Waiting for approval"}
+        </p>
+        <h1 className="mt-3 font-display text-[clamp(1.45rem,5.5vw,1.95rem)] leading-snug font-semibold tracking-tight text-ivory">
+          {declined
+            ? "your request was declined"
+            : "you’re on the waiting list"}
+        </h1>
+        <p className="mt-4 max-w-sm text-sm leading-relaxed text-fog">
+          {declined ? (
+            <>
+              An admin declined access for{" "}
+              <span className="text-ivory">{email}</span>. Go back to update
+              your details, or ask the team to reactivate you in Subscription.
+            </>
+          ) : (
+            <>
+              Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Your request for{" "}
+              <span className="text-ivory">{email}</span> is pending. An admin
+              must approve you under Subscription before you can enter a license
+              key. This page advances automatically when approved.
+            </>
+          )}
+        </p>
+      </div>
+
+      <div className="mt-10 border border-line bg-ink-elevated px-4 py-4 text-left">
+        <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+          Status
+        </p>
+        <p
+          className={`mt-2 text-sm font-semibold ${
+            declined ? "text-signal" : "text-edge"
+          }`}
+        >
+          {declined ? "Declined" : "Pending approval"}
+        </p>
+        {!declined ? (
+          <p className="mt-2 text-xs leading-relaxed text-fog">
+            Keep this tab open, or return anytime — we’ll pick up when you’re
+            approved.
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function LicenseStep({
   email,
   licenseInput,
@@ -346,24 +515,24 @@ function LicenseStep({
       {matchedKeys.length > 0 ? (
         <ul className="mt-6 divide-y divide-line border-y border-line">
           {matchedKeys.map(({ key, eaName }) => (
-              <li
-                key={key.id}
-                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            <li
+              key={key.id}
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <p className="font-mono text-sm text-ivory">{key.code}</p>
+                <p className="mt-1 text-xs text-fog">
+                  {eaName} · {key.holderName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onActivateMatched(key)}
+                className="console-cta shrink-0 rounded-full px-4 py-2.5 text-[0.65rem] font-semibold tracking-[0.12em] text-ivory uppercase"
               >
-                <div className="min-w-0">
-                  <p className="font-mono text-sm text-ivory">{key.code}</p>
-                  <p className="mt-1 text-xs text-fog">
-                    {eaName} · {key.holderName}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onActivateMatched(key)}
-                  className="console-cta shrink-0 rounded-full px-4 py-2.5 text-[0.65rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-                >
-                  Activate EA
-                </button>
-              </li>
+                Activate EA
+              </button>
+            </li>
           ))}
         </ul>
       ) : (

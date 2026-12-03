@@ -37,15 +37,22 @@ export function loadAccessSession(): AccessSession {
   }
 }
 
+function notifyAccessChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("lumoedge-access-changed"));
+}
+
 export function saveAccessSession(session: AccessSession) {
   if (typeof window === "undefined") return;
   window.localStorage.setItem(ACCESS_STORAGE_KEY, JSON.stringify(session));
+  notifyAccessChanged();
 }
 
 /** Clear hosted access / license session so cover flow starts over. */
 export function clearAccessSession() {
   if (typeof window === "undefined") return;
   window.localStorage.removeItem(ACCESS_STORAGE_KEY);
+  notifyAccessChanged();
 }
 
 export function normalizeEmail(email: string) {
