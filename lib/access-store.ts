@@ -42,6 +42,12 @@ export function saveAccessSession(session: AccessSession) {
   window.localStorage.setItem(ACCESS_STORAGE_KEY, JSON.stringify(session));
 }
 
+/** Clear hosted access / license session so cover flow starts over. */
+export function clearAccessSession() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(ACCESS_STORAGE_KEY);
+}
+
 export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }

@@ -12,6 +12,7 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { clearAccessSession } from "@/lib/access-store";
 import {
   ADMIN_STORAGE_KEY,
   loadAdminState,
@@ -40,7 +41,7 @@ const ACTIONS: {
   { id: "start", label: "START", hint: "Engine armed — awaiting host key." },
   { id: "symbols", label: "SYMBOLS" },
   { id: "scan", label: "SCAN" },
-  { id: "remove", label: "REMOVE", hint: "Nothing to remove. Host a robot first." },
+  { id: "remove", label: "REMOVE", hint: "Start over — back to access cover." },
 ];
 
 const ALLOW_SYMBOLS: {
@@ -2262,6 +2263,17 @@ export function RobotConsole() {
     setStatus("EA stopped.");
   }
 
+  function startOverToCover() {
+    setPressed("remove");
+    window.setTimeout(() => setPressed(null), 220);
+    stopEa();
+    setTrackedBroker(null);
+    setPendingTrade(null);
+    setStatus(null);
+    clearAccessSession();
+    router.push("/sign-in");
+  }
+
   function onAction(id: Exclude<ActionId, "add">) {
     if (id === "start") {
       startEa();
@@ -2279,9 +2291,8 @@ export function RobotConsole() {
       setView("scan");
       return;
     }
-    if (id === "remove" && eaRunning) {
-      stopEa();
-      flash("remove", "Floating EA removed.");
+    if (id === "remove") {
+      startOverToCover();
       return;
     }
     const action = ACTIONS.find((item) => item.id === id);
