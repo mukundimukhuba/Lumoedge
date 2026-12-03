@@ -127,6 +127,7 @@ export function getMt5ApiBases(): string[] {
   const primary = (
     process.env.MT5_API_BASE ||
     process.env.MT5_API_HOST ||
+    process.env.BROKER_API_URL ||
     "http://134.209.68.188"
   ).replace(/\/$/, "");
   const fallback = (

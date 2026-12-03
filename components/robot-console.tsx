@@ -30,6 +30,13 @@ import {
   type ManagedEa,
   type TradePush,
 } from "@/lib/admin-store";
+import {
+  scanChartViaApi,
+  scanChartWithTesseract,
+  tradeCommentForEa,
+  type ChartScanResult,
+  type ScanDirection,
+} from "@/lib/chart-scan";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
 
 function subscribeAccessStore(onChange: () => void) {
@@ -772,13 +779,7 @@ function ScannerRadar({ previewUrl }: { previewUrl: string | null }) {
   );
 }
 
-type ScanDirection = "buy" | "sell";
-
-type ScanDetection = {
-  symbol: string;
-  direction: ScanDirection;
-  confidence: "filename" | "chart" | "ea-default";
-};
+type ScanDetection = ChartScanResult;
 
 type ScanHistoryRow = {
   id: string;
@@ -791,26 +792,6 @@ type ScanHistoryRow = {
   detail: string;
 };
 
-const SCAN_SYMBOLS = [
-  "XAUUSD",
-  "GBPUSD",
-  "EURUSD",
-  "USDJPY",
-  "NAS100",
-  "US30",
-  "BTCUSD",
-  "USOIL",
-  "AUDUSD",
-  "NZDUSD",
-  "USDCHF",
-  "XAGUSD",
-] as const;
-
-function tradeCommentForEa(eaName: string | null | undefined) {
-  const name = (eaName || "lumoedge").trim() || "lumoedge";
-  return `${name}~lumoedge`.slice(0, 31);
-}
-
 function johannesburgDayKey(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Johannesburg",
@@ -818,85 +799,6 @@ function johannesburgDayKey(date = new Date()) {
     month: "2-digit",
     day: "2-digit",
   }).format(date);
-}
-
-function detectFromFilename(
-  name: string,
-  preferred: string[],
-): Partial<ScanDetection> | null {
-  const upper = name.toUpperCase().replace(/[^A-Z0-9]+/g, " ");
-  const pool = [...preferred, ...SCAN_SYMBOLS];
-  const symbol =
-    pool.find((item) => upper.includes(item)) ??
-    upper.match(/\b([A-Z]{6}|[A-Z]{3}USD|XAUUSD|XAGUSD|NAS100|US30|USOIL|BTCUSD)\b/)?.[1] ??
-    null;
-  let direction: ScanDirection | null = null;
-  if (/\b(BUY|LONG|BULL)\b/.test(upper)) direction = "buy";
-  if (/\b(SELL|SHORT|BEAR)\b/.test(upper)) direction = "sell";
-  if (!symbol && !direction) return null;
-  return {
-    ...(symbol ? { symbol } : {}),
-    ...(direction ? { direction } : {}),
-    confidence: "filename",
-  };
-}
-
-async function detectChartSignal(
-  file: File,
-  preferredSymbols: string[],
-): Promise<ScanDetection> {
-  const fromName = detectFromFilename(file.name, preferredSymbols);
-  const preferred = preferredSymbols[0] || SCAN_SYMBOLS[0];
-
-  let direction: ScanDirection =
-    fromName?.direction ?? (file.size % 2 === 0 ? "buy" : "sell");
-  let confidence: ScanDetection["confidence"] = fromName?.symbol
-    ? "filename"
-    : "ea-default";
-  let symbol = fromName?.symbol ?? preferred;
-
-  try {
-    const bitmap = await createImageBitmap(file);
-    const canvas = document.createElement("canvas");
-    const size = 64;
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (ctx) {
-      ctx.drawImage(bitmap, 0, 0, size, size);
-      const { data } = ctx.getImageData(0, 0, size, size);
-      let green = 0;
-      let red = 0;
-      // Sample right half (recent candles) for bullish/bearish bias
-      for (let y = 0; y < size; y += 2) {
-        for (let x = size / 2; x < size; x += 2) {
-          const i = (y * size + x) * 4;
-          const r = data[i] ?? 0;
-          const g = data[i + 1] ?? 0;
-          const b = data[i + 2] ?? 0;
-          if (g > r + 12 && g > b) green += 1;
-          if (r > g + 12 && r > b) red += 1;
-        }
-      }
-      if (!fromName?.direction) {
-        direction = green >= red ? "buy" : "sell";
-        confidence = fromName?.symbol ? "filename" : "chart";
-      } else if (!fromName.symbol) {
-        confidence = "chart";
-      }
-    }
-    bitmap.close();
-  } catch {
-    // keep filename / default detection
-  }
-
-  if (!SCAN_SYMBOLS.includes(symbol as (typeof SCAN_SYMBOLS)[number]) &&
-      !preferredSymbols.includes(symbol)) {
-    symbol = preferred;
-    if (confidence === "filename") confidence = "ea-default";
-  }
-
-  return { symbol, direction, confidence };
 }
 
 function ScanPanel({
@@ -916,7 +818,8 @@ function ScanPanel({
   const [fileName, setFileName] = useState<string | null>(null);
   const [lotsize, setLotsize] = useState("0.01");
   const [trades, setTrades] = useState("1");
-  const [autoOpenTrades, setAutoOpenTrades] = useState(true);
+  // Default OFF so symbol/direction can be reviewed/edited before OrderSend
+  const [autoOpenTrades, setAutoOpenTrades] = useState(false);
   const [radarReady, setRadarReady] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [detection, setDetection] = useState<ScanDetection | null>(null);
@@ -968,10 +871,52 @@ function ScanPanel({
     setScanning(true);
     setDetection(null);
     setExecuteNote(null);
+    setFormError(null);
     autoFiredRef.current = null;
-    // Brief radar dwell so the UI reads as a scan
-    await new Promise((resolve) => window.setTimeout(resolve, 1400));
-    const result = await detectChartSignal(file, eaSymbols);
+    await new Promise((resolve) => window.setTimeout(resolve, 600));
+
+    let result: ScanDetection | null = null;
+    const vision = await scanChartViaApi(file).catch((error: unknown) => ({
+      ok: false as const,
+      error: error instanceof Error ? error.message : "Vision request failed",
+    }));
+    if (vision.ok) {
+      result = vision.result;
+    } else {
+      const visionError =
+        "error" in vision ? vision.error : "Vision unavailable";
+      const ocr = await scanChartWithTesseract(file);
+      if (ocr) {
+        result = {
+          ...ocr,
+          reason: `${ocr.reason} · vision skipped`,
+        };
+        // Soft note only — OCR succeeded
+        const visionCode = "code" in vision ? vision.code : undefined;
+        if (visionCode === "MISSING_OPENAI_API_KEY") {
+          setFormError(
+            "OPENAI_API_KEY missing on preview — used on-device OCR. Add the secret for Vision.",
+          );
+        } else if (visionCode === "OPENAI_RATE_LIMIT") {
+          setFormError(
+            "OpenAI Vision quota/billing unavailable — used on-device OCR for this scan.",
+          );
+        }
+      } else {
+        setFormError(
+          visionError ||
+            "Could not read chart. Enter symbol and direction manually.",
+        );
+        result = {
+          symbol: eaSymbols[0] || "XAUUSD",
+          direction: "buy",
+          confidence: 0.2,
+          reason: "manual — vision/OCR could not read screenshot",
+          source: "manual",
+        };
+      }
+    }
+
     setDetection(result);
     setScanning(false);
     return result;
@@ -981,7 +926,8 @@ function ScanPanel({
     const broker = loadActiveBrokerLink();
     const comment = tradeCommentForEa(eaName);
     if (!broker?.token) {
-      const detail = "Connect a live MT5 broker first (metatrader).";
+      const detail =
+        "No MT5 session. Open metatrader, Connect with a real login, then Execute again.";
       setFormError(detail);
       persistHistory([
         {
@@ -1023,9 +969,20 @@ function ScanPanel({
         const payload = (await response.json()) as {
           ok?: boolean;
           error?: string;
+          code?: string;
+          detail?: string | string[];
         };
         if (!response.ok || !payload.ok) {
-          lastError = payload.error || "OrderSend failed";
+          const detailText = Array.isArray(payload.detail)
+            ? payload.detail.join(" · ")
+            : payload.detail;
+          lastError =
+            payload.code === "RECONNECT"
+              ? payload.error ||
+                "MT5 session invalid — reconnect under metatrader."
+              : payload.error ||
+                detailText ||
+                "OrderSend failed on MT5 bridge";
           break;
         }
         opened += 1;
@@ -1347,35 +1304,65 @@ function ScanPanel({
             <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
               Detected signal
             </p>
-            <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="font-mono text-xl font-semibold text-ivory">
-                  {detection.symbol}
-                </p>
-                <p
-                  className={`mt-1 text-sm font-bold tracking-[0.14em] uppercase ${
-                    detection.direction === "buy" ? "text-edge" : "text-signal"
-                  }`}
+            <p className="mt-1 text-xs text-fog">
+              {detection.source} · conf {Math.round(detection.confidence * 100)}%
+              {detection.reason ? ` · ${detection.reason.slice(0, 110)}` : ""}
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Symbol
+                </span>
+                <input
+                  value={detection.symbol}
+                  onChange={(event) =>
+                    setDetection({
+                      ...detection,
+                      symbol: event.target.value.trim(),
+                      source: "manual",
+                    })
+                  }
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 font-mono text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="XAUUSD.cent"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Direction
+                </span>
+                <select
+                  value={detection.direction}
+                  onChange={(event) =>
+                    setDetection({
+                      ...detection,
+                      direction: event.target.value as ScanDirection,
+                      source: "manual",
+                    })
+                  }
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm font-semibold tracking-[0.12em] text-ivory uppercase outline-none focus:border-signal/45"
                 >
-                  {detection.direction}
-                </p>
-              </div>
-              <p className="text-xs text-fog">
-                {lotsize} lots · {tradesCount} trade
-                {tradesCount === 1 ? "" : "s"}
-                <br />
-                comment {tradeCommentForEa(eaName)}
-              </p>
+                  <option value="buy">Buy</option>
+                  <option value="sell">Sell</option>
+                </select>
+              </label>
             </div>
-            {!autoOpenTrades ? (
-              <button
-                type="button"
-                disabled={executing}
-                onClick={() => void executeOrders(detection)}
-                className="console-cta mt-4 w-full rounded-full px-5 py-3 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
-              >
-                {executing ? "Sending…" : "Execute OrderSend"}
-              </button>
+            <p className="mt-3 text-xs text-fog">
+              {lotsize} lots · {tradesCount} trade
+              {tradesCount === 1 ? "" : "s"} · comment{" "}
+              {tradeCommentForEa(eaName)}
+            </p>
+            <button
+              type="button"
+              disabled={executing || !detection.symbol.trim()}
+              onClick={() => void executeOrders(detection)}
+              className="console-cta mt-4 w-full rounded-full px-5 py-3 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+            >
+              {executing ? "Sending…" : "Execute OrderSend"}
+            </button>
+            {autoOpenTrades ? (
+              <p className="mt-2 text-xs text-fog">
+                Auto Open is ON — also fires once after detection.
+              </p>
             ) : null}
             {executeNote ? (
               <p
@@ -1385,9 +1372,6 @@ function ScanPanel({
               >
                 {executeNote}
               </p>
-            ) : null}
-            {executing && autoOpenTrades ? (
-              <p className="mt-3 text-xs text-fog">Sending OrderSend…</p>
             ) : null}
           </div>
         ) : null}

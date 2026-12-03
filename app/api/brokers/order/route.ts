@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { orderSymbolCandidates } from "@/lib/chart-scan";
 import { getMt5ApiBases } from "@/lib/mt5-brokers";
 
 /** MT5 OrderSend operations: 0 Buy, 1 Sell */
@@ -105,7 +106,7 @@ export async function POST(request: Request) {
   }
 
   const token = String(body.token ?? "").trim();
-  const symbol = String(body.symbol ?? "").trim().toUpperCase();
+  const symbolRaw = String(body.symbol ?? "").trim();
   const directionRaw = String(body.direction ?? "").trim().toLowerCase();
   const volume = Number(body.volume);
   const comment = String(body.comment ?? "lumoedge~lumoedge").trim().slice(0, 31);
@@ -113,11 +114,16 @@ export async function POST(request: Request) {
 
   if (!token) {
     return NextResponse.json(
-      { ok: false, error: "Connect a broker before sending orders." },
+      {
+        ok: false,
+        error: "No MT5 session token. Reconnect broker under metatrader.",
+        code: "RECONNECT",
+      },
       { status: 401 },
     );
   }
-  if (!symbol) {
+  const symbols = orderSymbolCandidates(symbolRaw);
+  if (symbols.length === 0) {
     return NextResponse.json(
       { ok: false, error: "Symbol is required." },
       { status: 400 },
@@ -140,33 +146,45 @@ export async function POST(request: Request) {
   const bases = getMt5ApiBases();
   const errors: string[] = [];
 
-  for (const base of bases) {
-    const result = await orderSend(base, {
-      token,
-      symbol,
-      operation,
-      volume,
-      comment,
-      slippage: Number.isFinite(slippage) ? slippage : 30,
-    });
-    if (result.ok) {
-      return NextResponse.json({
-        ok: true,
-        source: result.source,
-        order: result.raw,
+  for (const symbol of symbols) {
+    for (const base of bases) {
+      const result = await orderSend(base, {
+        token,
         symbol,
-        direction: directionRaw,
+        operation,
         volume,
         comment,
+        slippage: Number.isFinite(slippage) ? slippage : 30,
       });
-    }
-    errors.push(`${base}: ${result.error}`);
-    // Auth / session problems — don't keep hammering
-    if (/token|not connected|unauthorized|invalid id|session/i.test(result.error)) {
-      return NextResponse.json(
-        { ok: false, error: result.error, code: "SESSION" },
-        { status: 401 },
-      );
+      if (result.ok) {
+        return NextResponse.json({
+          ok: true,
+          source: result.source,
+          order: result.raw,
+          symbol,
+          requestedSymbol: symbolRaw,
+          direction: directionRaw,
+          volume,
+          comment,
+        });
+      }
+      errors.push(`${base} ${symbol}: ${result.error}`);
+      if (
+        /token|not connected|unauthorized|invalid id|session|client with id/i.test(
+          result.error,
+        )
+      ) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              "MT5 session expired or invalid. Reconnect the broker under metatrader, then Execute again.",
+            code: "RECONNECT",
+            detail: result.error,
+          },
+          { status: 401 },
+        );
+      }
     }
   }
 
@@ -174,7 +192,8 @@ export async function POST(request: Request) {
     {
       ok: false,
       error: "OrderSend failed on MT5 bridge.",
-      detail: errors.slice(0, 4),
+      detail: errors.slice(0, 6),
+      code: "ORDERSEND_FAILED",
     },
     { status: 502 },
   );
