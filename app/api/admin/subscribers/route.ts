@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminSecret } from "@/lib/admin-auth";
 import {
   clearAllSubscribersDb,
   deleteSubscriberDb,
@@ -16,6 +17,8 @@ export async function PATCH(request: Request) {
       { status: 503 },
     );
   }
+  const denied = requireAdminSecret(request);
+  if (denied) return denied;
   try {
     const body = (await request.json()) as {
       id?: string;
@@ -50,6 +53,8 @@ export async function DELETE(request: Request) {
       { status: 503 },
     );
   }
+  const denied = requireAdminSecret(request);
+  if (denied) return denied;
   try {
     const url = new URL(request.url);
     const clearAll = url.searchParams.get("all") === "1";

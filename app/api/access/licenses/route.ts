@@ -35,14 +35,33 @@ export async function GET(request: Request) {
       );
     }
 
+    // Do not return full license codes by email — that leaked usable keys
+    // to anyone who knew (or guessed) a holder address.
     const keys = await findActiveKeysForEmailDb(email);
     const matched = await Promise.all(
       keys.map(async (key) => {
         const ea = await findEaByIdDb(key.eaId);
-        return { key, eaName: ea?.name ?? "EA", ea };
+        const code = key.code.toUpperCase();
+        const last = code.slice(-4);
+        return {
+          key: {
+            ...key,
+            code: `LE-••••-••••-${last}`,
+          },
+          eaName: ea?.name ?? "EA",
+          ea: ea
+            ? { ...ea, imageDataUrl: null }
+            : null,
+          activateReady: false,
+        };
       }),
     );
-    return NextResponse.json({ ok: true, matched });
+    return NextResponse.json({
+      ok: true,
+      matched,
+      count: keys.length,
+      hint: "Paste the full license code to activate — email lookup never returns usable codes.",
+    });
   } catch (error) {
     return NextResponse.json(
       {

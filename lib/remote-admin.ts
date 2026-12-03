@@ -1,3 +1,4 @@
+import { adminAuthHeaders } from "@/lib/admin-session";
 import type {
   AdminState,
   BrokerConnection,
@@ -19,9 +20,13 @@ export async function remoteLoadAdminState(): Promise<{
   backend: BackendMode;
   state?: AdminState;
   error?: string;
+  unauthorized?: boolean;
 }> {
   try {
-    const response = await fetch("/api/admin/state", { cache: "no-store" });
+    const response = await fetch("/api/admin/state", {
+      cache: "no-store",
+      headers: adminAuthHeaders(),
+    });
     const payload = await parseJson<{
       ok: boolean;
       backend?: BackendMode;
@@ -33,6 +38,7 @@ export async function remoteLoadAdminState(): Promise<{
         ok: false,
         backend: payload.backend ?? "unknown",
         error: payload.error ?? `HTTP ${response.status}`,
+        unauthorized: response.status === 401 || response.status === 503,
       };
     }
     return { ok: true, backend: "supabase", state: payload.state };
@@ -51,7 +57,7 @@ export async function remoteSaveAdminState(
   try {
     const response = await fetch("/api/admin/state", {
       method: "PUT",
-      headers: { "Content-Type": "application/json" },
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ state }),
     });
     const payload = await parseJson<{
@@ -145,7 +151,7 @@ export async function remoteUpdateSubscriberStatus(input: {
   try {
     const response = await fetch("/api/admin/subscribers", {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(input),
     });
     const payload = await parseJson<{
@@ -174,7 +180,7 @@ export async function remoteDeleteSubscriber(
   try {
     const response = await fetch("/api/admin/subscribers", {
       method: "DELETE",
-      headers: { "Content-Type": "application/json" },
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id }),
     });
     const payload = await parseJson<{ ok: boolean; error?: string }>(response);
@@ -201,6 +207,7 @@ export async function remoteClearSubscribers(): Promise<{
   try {
     const response = await fetch("/api/admin/subscribers?all=1", {
       method: "DELETE",
+      headers: adminAuthHeaders(),
     });
     const payload = await parseJson<{
       ok: boolean;
