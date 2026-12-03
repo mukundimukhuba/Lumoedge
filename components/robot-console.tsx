@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   useEffect,
   useId,
@@ -1991,6 +1992,7 @@ function EaControlMenu({
 }
 
 export function RobotConsole() {
+  const router = useRouter();
   const [view, setView] = useState<ConsoleView>("home");
   const [status, setStatus] = useState<string | null>(null);
   const [pressed, setPressed] = useState<ActionId | null>(null);
@@ -2007,6 +2009,26 @@ export function RobotConsole() {
     logoUrl: string;
     domain: string | null;
   } | null>(null);
+  const brandTapRef = useRef<{ count: number; timer: number | null }>({
+    count: 0,
+    timer: null,
+  });
+
+  function onBrandTripleTap() {
+    const tap = brandTapRef.current;
+    tap.count += 1;
+    if (tap.timer) window.clearTimeout(tap.timer);
+    if (tap.count >= 3) {
+      tap.count = 0;
+      tap.timer = null;
+      router.push("/admin");
+      return;
+    }
+    tap.timer = window.setTimeout(() => {
+      tap.count = 0;
+      tap.timer = null;
+    }, 700);
+  }
 
   useEffect(() => {
     if (!status) return;
@@ -2124,9 +2146,14 @@ export function RobotConsole() {
         <main className="relative z-10 flex flex-1 flex-col justify-end">
           <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
             <div className="flex flex-col items-center text-center">
-              <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
+              <button
+                type="button"
+                onClick={onBrandTripleTap}
+                className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase"
+                aria-label="Lumoedge"
+              >
                 Lumoedge
-              </p>
+              </button>
               <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
                 powered by lumoedge.
               </p>
