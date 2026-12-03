@@ -31,7 +31,7 @@ export default function WaitlistPage() {
           href="/sign-in"
           className="text-sm text-fog transition-colors hover:text-ivory"
         >
-          Sign in
+          Get access
         </Link>
       </header>
       <main className="relative z-10 mx-auto flex w-full max-w-xl flex-1 flex-col justify-center px-6 pb-20 sm:px-10">

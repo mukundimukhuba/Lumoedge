@@ -1,0 +1,1257 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  EA_SYMBOL_OPTIONS,
+  loadAdminState,
+  newCalendarEvent,
+  newEa,
+  newLicenseKey,
+  newTradePush,
+  saveAdminState,
+  type AdminState,
+  type LicenseKey,
+  type ManagedEa,
+  type MentorStatus,
+  type SubscriberStatus,
+} from "@/lib/admin-store";
+
+type NavId =
+  | "dashboard"
+  | "mentors"
+  | "subscription"
+  | "top-mentors"
+  | "manage-eas"
+  | "license-keys"
+  | "settings"
+  | "self-hosting"
+  | "add-signal";
+
+const NAV: { id: NavId; label: string }[] = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "mentors", label: "Mentors" },
+  { id: "subscription", label: "Subscription" },
+  { id: "top-mentors", label: "Top mentors" },
+  { id: "manage-eas", label: "Manage EAs" },
+  { id: "license-keys", label: "License keys" },
+  { id: "settings", label: "Settings" },
+  { id: "self-hosting", label: "Self hosting" },
+  { id: "add-signal", label: "Add signal direction" },
+];
+
+function useAdminState() {
+  const [state, setState] = useState<AdminState | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setState(loadAdminState());
+      setHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  function update(mutator: (current: AdminState) => AdminState) {
+    setState((current) => {
+      if (!current) return current;
+      const next = mutator(current);
+      saveAdminState(next);
+      return next;
+    });
+  }
+
+  return { state, hydrated, update };
+}
+
+function StatCard({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: number | string;
+  hint?: string;
+}) {
+  return (
+    <div className="border border-line bg-ink-elevated px-4 py-5">
+      <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+        {label}
+      </p>
+      <p className="mt-3 font-display text-3xl font-semibold text-ivory">
+        {value}
+      </p>
+      {hint ? <p className="mt-2 text-xs text-fog">{hint}</p> : null}
+    </div>
+  );
+}
+
+function MentorStatusBadge({ status }: { status: MentorStatus }) {
+  const styles =
+    status === "approved"
+      ? "bg-edge/15 text-edge"
+      : status === "declined"
+        ? "bg-signal/15 text-signal"
+        : "bg-white/5 text-mist";
+  return (
+    <span
+      className={`rounded-full px-2.5 py-0.5 text-[0.62rem] font-semibold tracking-[0.12em] uppercase ${styles}`}
+    >
+      {status}
+    </span>
+  );
+}
+
+function DashboardPanel({ state }: { state: AdminState }) {
+  const activeKeys = state.licenseKeys.filter((key) => key.status === "active")
+    .length;
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+        Dashboard
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Preview admin overview · localStorage stubs
+      </p>
+      <div className="mt-6 grid gap-3 sm:grid-cols-3">
+        <StatCard
+          label="License keys generated"
+          value={activeKeys}
+          hint="Active keys only"
+        />
+        <StatCard
+          label="EAs available"
+          value={state.eas.length}
+          hint="Managed robots"
+        />
+        <StatCard
+          label="Subscribers"
+          value={
+            state.subscribers.filter(
+              (subscriber) => subscriber.status === "approved",
+            ).length
+          }
+          hint="Approved app access"
+        />
+      </div>
+    </div>
+  );
+}
+
+function matchesQuery(query: string, ...parts: Array<string | null | undefined>) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return parts.some((part) => (part ?? "").toLowerCase().includes(needle));
+}
+
+function MentorsPanel({
+  state,
+  onStatus,
+}: {
+  state: AdminState;
+  onStatus: (id: string, status: MentorStatus) => void;
+}) {
+  const [filter, setFilter] = useState<MentorStatus | "all">("all");
+  const [query, setQuery] = useState("");
+  const rows = state.mentors.filter((mentor) => {
+    if (filter !== "all" && mentor.status !== filter) return false;
+    return matchesQuery(query, mentor.name, mentor.email);
+  });
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Mentors
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Review mentor registrations — approve, decline, or leave pending.
+      </p>
+      <label className="mt-5 block">
+        <span className="sr-only">Search mentors</span>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name or email"
+          className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+        />
+      </label>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(["all", "pending", "approved", "declined"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setFilter(tab)}
+            className={`rounded-full px-3 py-1.5 text-[0.68rem] font-semibold tracking-[0.1em] uppercase ${
+              filter === tab
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ivory"
+                : "border border-line text-fog hover:text-mist"
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-5 divide-y divide-line border-y border-line">
+        {rows.length === 0 ? (
+          <li className="py-6 text-sm text-fog">No mentors in this filter.</li>
+        ) : (
+          rows.map((mentor) => (
+            <li
+              key={mentor.id}
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-semibold text-ivory">{mentor.name}</p>
+                  <MentorStatusBadge status={mentor.status} />
+                </div>
+                <p className="mt-1 text-sm text-fog">{mentor.email}</p>
+                <p className="mt-1 text-xs text-fog">
+                  Registered{" "}
+                  {new Date(mentor.registeredAt).toLocaleDateString("en-ZA")}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["pending", "Pending"],
+                    ["approved", "Approve"],
+                    ["declined", "Decline"],
+                  ] as const
+                ).map(([status, label]) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => onStatus(mentor.id, status)}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      mentor.status === status
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </li>
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function SubscriptionPanel({
+  state,
+  onStatus,
+}: {
+  state: AdminState;
+  onStatus: (id: string, status: SubscriberStatus) => void;
+}) {
+  const [filter, setFilter] = useState<SubscriberStatus | "all">("all");
+  const [query, setQuery] = useState("");
+  const approvedCount = state.subscribers.filter(
+    (subscriber) => subscriber.status === "approved",
+  ).length;
+  const rows = state.subscribers.filter((subscriber) => {
+    if (filter !== "all" && subscriber.status !== filter) return false;
+    const mentor = state.mentors.find((item) => item.id === subscriber.mentorId);
+    return matchesQuery(
+      query,
+      subscriber.name,
+      subscriber.email,
+      mentor?.name,
+    );
+  });
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Subscription
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        People requesting or holding app access — approve, decline, or
+        reactivate.
+      </p>
+      <label className="mt-5 block">
+        <span className="sr-only">Search subscriptions</span>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name, email, or mentor"
+          className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+        />
+      </label>
+      <p className="mt-4 text-sm font-semibold text-edge">
+        {approvedCount} approved
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(["all", "pending", "approved", "declined"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setFilter(tab)}
+            className={`rounded-full px-3 py-1.5 text-[0.68rem] font-semibold tracking-[0.1em] uppercase ${
+              filter === tab
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ivory"
+                : "border border-line text-fog hover:text-mist"
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-5 divide-y divide-line border-y border-line">
+        {rows.length === 0 ? (
+          <li className="py-6 text-sm text-fog">
+            No subscriptions in this filter.
+          </li>
+        ) : (
+          rows.map((subscriber) => {
+            const mentor = state.mentors.find(
+              (item) => item.id === subscriber.mentorId,
+            );
+            return (
+              <li
+                key={subscriber.id}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-ivory">{subscriber.name}</p>
+                    <MentorStatusBadge status={subscriber.status} />
+                  </div>
+                  <p className="mt-1 text-sm text-fog">{subscriber.email}</p>
+                  <p className="mt-1 text-xs text-fog">
+                    {subscriber.status === "approved"
+                      ? "Approved"
+                      : subscriber.status === "pending"
+                        ? "Pending since"
+                        : "Declined"}{" "}
+                    {new Date(subscriber.approvedAt).toLocaleDateString("en-ZA")}
+                    {mentor ? ` · mentor ${mentor.name}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "pending")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "pending"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Pending
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "approved")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "approved"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={subscriber.status !== "declined"}
+                    onClick={() => onStatus(subscriber.id, "approved")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
+                      subscriber.status === "declined"
+                        ? "border-edge text-edge"
+                        : "border-line text-mist"
+                    }`}
+                  >
+                    Reactivate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "declined")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "declined"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function TopMentorsPanel({ state }: { state: AdminState }) {
+  const ranked = state.mentors
+    .map((mentor) => ({
+      mentor,
+      keys: state.licenseKeys.filter(
+        (key) => key.mentorId === mentor.id && key.status === "active",
+      ).length,
+    }))
+    .sort((a, b) => b.keys - a.keys || a.mentor.name.localeCompare(b.mentor.name));
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Top mentors
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Ranked by most license keys generated under them.
+      </p>
+      <ol className="mt-5 divide-y divide-line border-y border-line">
+        {ranked.map((row, index) => (
+          <li
+            key={row.mentor.id}
+            className="flex items-center justify-between gap-3 py-4"
+          >
+            <div className="min-w-0">
+              <p className="font-semibold text-ivory">
+                <span className="mr-2 text-fog">#{index + 1}</span>
+                {row.mentor.name}
+              </p>
+              <p className="mt-1 text-xs text-fog">{row.mentor.email}</p>
+            </div>
+            <p className="shrink-0 text-sm font-semibold text-edge">
+              {row.keys} keys
+            </p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+function ManageEasPanel({
+  state,
+  onSave,
+}: {
+  state: AdminState;
+  onSave: (ea: ManagedEa, mode: "create" | "update") => void;
+}) {
+  const [editingId, setEditingId] = useState<string | "new" | null>(null);
+  const [name, setName] = useState("");
+  const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
+  const [symbols, setSymbols] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  function beginCreate() {
+    setEditingId("new");
+    setName("");
+    setImageDataUrl(null);
+    setSymbols([]);
+    setError(null);
+  }
+
+  function beginEdit(ea: ManagedEa) {
+    setEditingId(ea.id);
+    setName(ea.name);
+    setImageDataUrl(ea.imageDataUrl);
+    setSymbols(ea.symbols);
+    setError(null);
+  }
+
+  function onImage(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setImageDataUrl(typeof reader.result === "string" ? reader.result : null);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function toggleSymbol(symbol: string) {
+    setSymbols((current) =>
+      current.includes(symbol)
+        ? current.filter((item) => item !== symbol)
+        : [...current, symbol],
+    );
+  }
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError("EA name is required.");
+      return;
+    }
+    if (symbols.length === 0) {
+      setError("Select at least one symbol.");
+      return;
+    }
+    if (editingId === "new") {
+      onSave(
+        newEa({ name: trimmed, imageDataUrl, symbols }),
+        "create",
+      );
+    } else if (editingId) {
+      const existing = state.eas.find((ea) => ea.id === editingId);
+      if (!existing) return;
+      onSave(
+        {
+          ...existing,
+          name: trimmed,
+          imageDataUrl,
+          symbols,
+          updatedAt: new Date().toISOString(),
+        },
+        "update",
+      );
+    }
+    setEditingId(null);
+    setError(null);
+  }
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+            Manage EAs
+          </h1>
+          <p className="mt-2 text-sm text-fog">
+            Create robots — name, image, symbols. Edits stay synced with license
+            keys.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={beginCreate}
+          className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+        >
+          Create robot
+        </button>
+      </div>
+
+      {editingId ? (
+        <form
+          onSubmit={onSubmit}
+          className="mt-6 border border-line bg-ink-elevated px-4 py-5"
+        >
+          <h2 className="text-sm font-semibold tracking-[0.08em] text-ivory uppercase">
+            {editingId === "new" ? "New EA" : "Edit EA"}
+          </h2>
+          <label className="mt-4 block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              EA name
+            </span>
+            <input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+              placeholder="e.g. Pulse Edge"
+            />
+          </label>
+          <label className="mt-4 block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              EA image
+            </span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={onImage}
+              className="mt-2 block w-full text-sm text-fog file:mr-3 file:rounded-full file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-ivory"
+            />
+          </label>
+          {imageDataUrl ? (
+            <div className="relative mt-3 h-20 w-20 overflow-hidden rounded-full bg-ink">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageDataUrl}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </div>
+          ) : null}
+          <p className="mt-4 text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Symbols
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {EA_SYMBOL_OPTIONS.map((symbol) => {
+              const active = symbols.includes(symbol);
+              return (
+                <button
+                  key={symbol}
+                  type="button"
+                  onClick={() => toggleSymbol(symbol)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                    active
+                      ? "border-signal text-signal"
+                      : "border-line text-fog hover:text-mist"
+                  }`}
+                >
+                  {symbol}
+                </button>
+              );
+            })}
+          </div>
+          {error ? <p className="mt-3 text-xs text-signal">{error}</p> : null}
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button
+              type="submit"
+              className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditingId(null)}
+              className="rounded-full border border-line px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-mist uppercase"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.eas.map((ea) => {
+          const keyCount = state.licenseKeys.filter(
+            (key) => key.eaId === ea.id && key.status === "active",
+          ).length;
+          return (
+            <li
+              key={ea.id}
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                {ea.imageDataUrl ? (
+                  <div className="relative h-12 w-12 overflow-hidden rounded-full bg-ink">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={ea.imageDataUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full border border-line text-xs text-fog">
+                    EA
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="font-semibold text-ivory">{ea.name}</p>
+                  <p className="mt-1 text-xs text-fog">
+                    {ea.symbols.join(" · ") || "No symbols"} · {keyCount} keys
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => beginEdit(ea)}
+                className="rounded-full border border-line px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-mist uppercase"
+              >
+                Edit
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function LicenseKeysPanel({
+  state,
+  onGenerate,
+  onRevoke,
+}: {
+  state: AdminState;
+  onGenerate: (input: {
+    eaId: string;
+    holderName: string;
+    holderEmail: string;
+  }) => void;
+  onRevoke: (id: string) => void;
+}) {
+  const [eaId, setEaId] = useState(state.eas[0]?.id ?? "");
+  const [holderName, setHolderName] = useState("");
+  const [holderEmail, setHolderEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const selectedEaId =
+    state.eas.some((ea) => ea.id === eaId) ? eaId : (state.eas[0]?.id ?? "");
+
+  function createKey() {
+    if (!selectedEaId) {
+      setError("Choose an EA.");
+      return;
+    }
+    if (!holderName.trim() || !holderEmail.trim()) {
+      setError("Name and email are required.");
+      return;
+    }
+    onGenerate({
+      eaId: selectedEaId,
+      holderName: holderName.trim(),
+      holderEmail: holderEmail.trim(),
+    });
+    setHolderName("");
+    setHolderEmail("");
+    setError(null);
+  }
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        License keys
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Create a key for a client under an EA — EA name/image stay synced.
+      </p>
+
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Name
+          </span>
+          <input
+            value={holderName}
+            onChange={(event) => setHolderName(event.target.value)}
+            placeholder="Client name"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Email
+          </span>
+          <input
+            type="email"
+            value={holderEmail}
+            onChange={(event) => setHolderEmail(event.target.value)}
+            placeholder="client@email.com"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Choose EA
+          </span>
+          <select
+            value={selectedEaId}
+            onChange={(event) => setEaId(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm text-ivory outline-none"
+          >
+            {state.eas.map((ea) => (
+              <option key={ea.id} value={ea.id}>
+                {ea.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {error ? <p className="text-xs text-signal">{error}</p> : null}
+        <button
+          type="button"
+          disabled={!selectedEaId}
+          onClick={createKey}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+        >
+          Create license key
+        </button>
+      </div>
+
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.licenseKeys.map((key) => {
+          const ea = state.eas.find((item) => item.id === key.eaId);
+          return (
+            <li
+              key={key.id}
+              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                {ea?.imageDataUrl ? (
+                  <div className="relative h-10 w-10 overflow-hidden rounded-full bg-ink">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={ea.imageDataUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-[0.6rem] text-fog">
+                    EA
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="font-mono text-sm text-ivory">{key.code}</p>
+                  <p className="mt-1 text-xs text-fog">
+                    {ea?.name ?? "Missing EA"} · {key.holderName} ·{" "}
+                    {key.holderEmail} · {key.status}
+                  </p>
+                </div>
+              </div>
+              {key.status === "active" ? (
+                <button
+                  type="button"
+                  onClick={() => onRevoke(key.id)}
+                  className="rounded-full border border-line px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-mist uppercase"
+                >
+                  Revoke
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+function SettingsPanel({ state }: { state: AdminState }) {
+  const connections = state.brokerConnections;
+  const byBroker = connections.reduce<Record<string, number>>((acc, row) => {
+    acc[row.companyName] = (acc[row.companyName] ?? 0) + 1;
+    return acc;
+  }, {});
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Settings
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Who is connected to brokers right now (from console Connect broker).
+      </p>
+      <p className="mt-4 text-sm font-semibold text-edge">
+        {connections.length} people connected
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {Object.entries(byBroker).map(([broker, count]) => (
+          <span
+            key={broker}
+            className="rounded-full border border-line px-3 py-1 text-xs text-mist"
+          >
+            {broker} · {count}
+          </span>
+        ))}
+      </div>
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {connections.length === 0 ? (
+          <li className="py-5 text-sm text-fog">No broker connections yet.</li>
+        ) : (
+          connections.map((row) => (
+            <li key={row.id} className="py-4">
+              <p className="font-semibold text-ivory">{row.companyName}</p>
+              <p className="mt-1 font-mono text-sm text-fog">{row.server}</p>
+              <p className="mt-1 text-xs text-fog">
+                Login {row.login} · connected{" "}
+                {new Date(row.connectedAt).toLocaleString("en-ZA")}
+              </p>
+            </li>
+          ))
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function SelfHostingPanel({
+  state,
+  onSendTrade,
+}: {
+  state: AdminState;
+  onSendTrade: (input: {
+    eaId: string;
+    symbol: string;
+    lotSize: string;
+  }) => void;
+}) {
+  const [eaId, setEaId] = useState(state.eas[0]?.id ?? "");
+  const [symbol, setSymbol] = useState("XAUUSD");
+  const [lotSize, setLotSize] = useState("0.01");
+  const [sentNote, setSentNote] = useState<string | null>(null);
+  const selectedEaId =
+    state.eas.some((ea) => ea.id === eaId) ? eaId : (state.eas[0]?.id ?? "");
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Self hosting
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Send a trade to clients under a chosen EA — they get a popup on console.
+      </p>
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Symbol
+          </span>
+          <input
+            value={symbol}
+            onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+            placeholder="XAUUSD"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Lot size
+          </span>
+          <input
+            value={lotSize}
+            onChange={(event) => setLotSize(event.target.value)}
+            placeholder="0.01"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Choose EA
+          </span>
+          <select
+            value={selectedEaId}
+            onChange={(event) => setEaId(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm text-ivory outline-none"
+          >
+            {state.eas.map((ea) => (
+              <option key={ea.id} value={ea.id}>
+                {ea.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={!selectedEaId || !symbol.trim() || !lotSize.trim()}
+          onClick={() => {
+            onSendTrade({
+              eaId: selectedEaId,
+              symbol: symbol.trim().toUpperCase(),
+              lotSize: lotSize.trim(),
+            });
+            const ea = state.eas.find((item) => item.id === selectedEaId);
+            setSentNote(
+              `Trade sent to clients on ${ea?.name ?? "EA"} · ${symbol} ${lotSize}`,
+            );
+          }}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+        >
+          Send trade
+        </button>
+        {sentNote ? <p className="text-xs text-edge">{sentNote}</p> : null}
+      </div>
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.tradePushes.length === 0 ? (
+          <li className="py-5 text-sm text-fog">No trades sent yet.</li>
+        ) : (
+          state.tradePushes.map((trade) => {
+            const ea = state.eas.find((item) => item.id === trade.eaId);
+            return (
+              <li key={trade.id} className="py-3 text-sm">
+                <p className="font-semibold text-ivory">
+                  {trade.symbol} · lot {trade.lotSize}
+                </p>
+                <p className="mt-1 text-xs text-fog">
+                  {ea?.name ?? "EA"} ·{" "}
+                  {new Date(trade.createdAt).toLocaleString("en-ZA")}
+                  {trade.dismissed ? " · dismissed" : " · pending on clients"}
+                </p>
+              </li>
+            );
+          })
+        )}
+      </ul>
+    </div>
+  );
+}
+
+function AddSignalPanel({
+  state,
+  onAdd,
+}: {
+  state: AdminState;
+  onAdd: (input: {
+    title: string;
+    message: string;
+    eventAt: string;
+  }) => void;
+}) {
+  const defaultWhen = () => {
+    const d = new Date(Date.now() + 60_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
+  const [eventLocal, setEventLocal] = useState(defaultWhen);
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Add signal direction
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Write an event signal — it lands on Calendar and flashes when due.
+      </p>
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Title
+          </span>
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="NFP SIGNAL / XAUUSD BUY"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Message
+          </span>
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            rows={3}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+            placeholder="Short message for clients"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Event time
+          </span>
+          <input
+            type="datetime-local"
+            value={eventLocal}
+            onChange={(event) => setEventLocal(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!title.trim() || !eventLocal}
+          onClick={() => {
+            onAdd({
+              title: title.trim(),
+              message: message.trim(),
+              eventAt: new Date(eventLocal).toISOString(),
+            });
+            setTitle("");
+            setMessage("");
+            setEventLocal(defaultWhen());
+          }}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+        >
+          Send to calendar
+        </button>
+      </div>
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.calendarEvents.map((event) => (
+          <li key={event.id} className="py-3">
+            <p className="font-semibold text-ivory">{event.title}</p>
+            {event.message ? (
+              <p className="mt-1 text-sm text-fog">{event.message}</p>
+            ) : null}
+            <p className="mt-1 text-xs text-fog">
+              {new Date(event.eventAt).toLocaleString("en-ZA")}
+              {event.flashed ? " · flashed" : ""}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function AdminDashboard() {
+  const { state, hydrated, update } = useAdminState();
+  const [nav, setNav] = useState<NavId>("dashboard");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  if (!hydrated || !state) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-ink text-fog">
+        Loading admin…
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-dvh bg-ink text-ivory">
+      <div className="mx-auto flex min-h-dvh max-w-6xl">
+        <aside
+          className={`fixed inset-y-0 left-0 z-40 w-64 border-r border-line bg-[#0a0e14] p-4 transition-transform lg:static lg:translate-x-0 ${
+            sidebarOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-display text-lg font-semibold tracking-[0.08em] uppercase">
+                Lumoedge
+              </p>
+              <p className="mt-1 text-[0.65rem] tracking-[0.16em] text-fog uppercase">
+                Admin
+              </p>
+            </div>
+            <button
+              type="button"
+              className="text-fog lg:hidden"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close sidebar"
+            >
+              ✕
+            </button>
+          </div>
+          <nav className="mt-6 space-y-1">
+            {NAV.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setNav(item.id);
+                  setSidebarOpen(false);
+                }}
+                className={`block w-full rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
+                  nav === item.id
+                    ? "bg-white/8 font-semibold text-ivory"
+                    : "text-fog hover:bg-white/4 hover:text-mist"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+          <Link
+            href="/app"
+            className="mt-8 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
+          >
+            ← Back to console
+          </Link>
+        </aside>
+
+        {sidebarOpen ? (
+          <button
+            type="button"
+            aria-label="Close sidebar overlay"
+            className="fixed inset-0 z-30 bg-black/50 lg:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
+        ) : null}
+
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 lg:px-8">
+          <div className="mb-5 flex items-center justify-between gap-3 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className="rounded-full border border-line px-3 py-1.5 text-[0.68rem] font-semibold tracking-[0.12em] text-mist uppercase"
+            >
+              Menu
+            </button>
+            <p className="text-[0.65rem] tracking-[0.16em] text-fog uppercase">
+              Admin
+            </p>
+          </div>
+
+          {nav === "dashboard" ? <DashboardPanel state={state} /> : null}
+          {nav === "mentors" ? (
+            <MentorsPanel
+              state={state}
+              onStatus={(id, status) =>
+                update((current) => ({
+                  ...current,
+                  mentors: current.mentors.map((mentor) =>
+                    mentor.id === id ? { ...mentor, status } : mentor,
+                  ),
+                }))
+              }
+            />
+          ) : null}
+          {nav === "subscription" ? (
+            <SubscriptionPanel
+              state={state}
+              onStatus={(id, status) => {
+                const approvedAt =
+                  status === "approved" ? new Date().toISOString() : null;
+                update((current) => ({
+                  ...current,
+                  subscribers: current.subscribers.map((subscriber) =>
+                    subscriber.id === id
+                      ? {
+                          ...subscriber,
+                          status,
+                          approvedAt: approvedAt ?? subscriber.approvedAt,
+                        }
+                      : subscriber,
+                  ),
+                }));
+              }}
+            />
+          ) : null}
+          {nav === "top-mentors" ? <TopMentorsPanel state={state} /> : null}
+          {nav === "manage-eas" ? (
+            <ManageEasPanel
+              state={state}
+              onSave={(ea, mode) =>
+                update((current) => ({
+                  ...current,
+                  eas:
+                    mode === "create"
+                      ? [ea, ...current.eas]
+                      : current.eas.map((item) =>
+                          item.id === ea.id ? ea : item,
+                        ),
+                }))
+              }
+            />
+          ) : null}
+          {nav === "license-keys" ? (
+            <LicenseKeysPanel
+              state={state}
+              onGenerate={(input) => {
+                // Create outside setState — StrictMode can run updaters twice.
+                const key = newLicenseKey(input);
+                update((current) => ({
+                  ...current,
+                  licenseKeys: [key, ...current.licenseKeys],
+                }));
+              }}
+              onRevoke={(id) =>
+                update((current) => ({
+                  ...current,
+                  licenseKeys: current.licenseKeys.map((key: LicenseKey) =>
+                    key.id === id ? { ...key, status: "revoked" } : key,
+                  ),
+                }))
+              }
+            />
+          ) : null}
+          {nav === "settings" ? <SettingsPanel state={state} /> : null}
+          {nav === "self-hosting" ? (
+            <SelfHostingPanel
+              state={state}
+              onSendTrade={(input) => {
+                const trade = newTradePush(input);
+                update((current) => ({
+                  ...current,
+                  tradePushes: [trade, ...current.tradePushes],
+                }));
+              }}
+            />
+          ) : null}
+          {nav === "add-signal" ? (
+            <AddSignalPanel
+              state={state}
+              onAdd={(input) => {
+                const event = newCalendarEvent(input);
+                update((current) => ({
+                  ...current,
+                  calendarEvents: [event, ...current.calendarEvents],
+                }));
+              }}
+            />
+          ) : null}
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -9,6 +9,10 @@
   --edge: #6fd6b0;
   --edge-deep: #2f8f74;
   --ember: #d8b56a;
+  --signal: #ff6a2a;
+  --signal-deep: #c2410c;
+  --cta-from: #b91c1c;
+  --cta-to: #fb7185;
   --line: rgba(242, 240, 233, 0.12);
   --background: var(--ink);
   --foreground: var(--ivory);
@@ -25,6 +29,8 @@
   --color-edge: var(--edge);
   --color-edge-deep: var(--edge-deep);
   --color-ember: var(--ember);
+  --color-signal: var(--signal);
+  --color-signal-deep: var(--signal-deep);
   --color-line: var(--line);
   --font-sans: var(--font-figtree);
   --font-display: var(--font-syne);
@@ -108,13 +114,169 @@ body {
   animation: soft-pulse 6s ease-in-out infinite;
 }
 
+@keyframes filament-breathe {
+  0%,
+  100% {
+    opacity: 0.35;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.03);
+  }
+}
+
+@keyframes cta-sheen {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  55%,
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes hero-drift {
+  0%,
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.015) translate3d(0, -0.4%, 0);
+  }
+}
+
+@keyframes ea-bubble-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.console-filament {
+  background: radial-gradient(
+    closest-side,
+    rgba(255, 106, 42, 0.28),
+    rgba(255, 106, 42, 0.08) 55%,
+    transparent 78%
+  );
+  filter: blur(18px);
+  animation: filament-breathe 7s ease-in-out infinite;
+}
+
+.console-hero-media {
+  animation: hero-drift 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.console-cta {
+  background: linear-gradient(90deg, var(--cta-from), var(--cta-to));
+}
+
+.console-cta-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.28),
+    transparent
+  );
+  width: 42%;
+  animation: cta-sheen 4.8s ease-in-out infinite;
+}
+
+.console-rise {
+  animation: rise-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.console-rise-delay-1 {
+  animation: rise-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+
+.console-rise-delay-2 {
+  animation: rise-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.2s both;
+}
+
+.console-rise-delay-3 {
+  animation: rise-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.3s both;
+}
+
+.console-ea-bubble {
+  animation: ea-bubble-float 3.6s ease-in-out infinite;
+}
+
+.console-radar-sweep {
+  transform-origin: 100px 100px;
+  animation: radar-sweep 3.2s linear infinite;
+}
+
+@keyframes calendar-flash-twice {
+  0%,
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+  /* Flash 1 */
+  12%,
+  22% {
+    background-color: rgba(255, 220, 120, 0.42);
+    box-shadow: 0 0 28px rgba(255, 214, 90, 0.55);
+    filter: brightness(1.55);
+  }
+  30%,
+  45% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+  /* Flash 2 */
+  55%,
+  65% {
+    background-color: rgba(255, 220, 120, 0.42);
+    box-shadow: 0 0 28px rgba(255, 214, 90, 0.55);
+    filter: brightness(1.55);
+  }
+  75% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+}
+
+.calendar-event-flash {
+  animation: calendar-flash-twice 1.4s ease-in-out 1;
+  border-radius: 0.35rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
   .animate-rise-delay-1,
   .animate-rise-delay-2,
   .animate-rise-delay-3,
+  .console-rise,
+  .console-rise-delay-1,
+  .console-rise-delay-2,
+  .console-rise-delay-3,
   .light-band,
-  .light-pulse {
+  .light-pulse,
+  .console-filament,
+  .console-hero-media,
+  .console-cta-sheen,
+  .console-ea-bubble,
+  .console-radar-sweep,
+  .calendar-event-flash {
     animation: none;
   }
 }
