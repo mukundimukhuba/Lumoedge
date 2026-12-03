@@ -2301,6 +2301,14 @@ export function RobotConsole() {
     };
   }, []);
 
+  // Console requires an activated EA — otherwise start over on the access cover.
+  // Also catches REMOVE if soft navigation ever leaves /app without a session.
+  useEffect(() => {
+    if (!sessionReady) return;
+    if (hostedEa) return;
+    router.replace("/sign-in");
+  }, [sessionReady, hostedEa, router]);
+
   function flash(id: ActionId, message: string) {
     setPressed(id);
     setStatus(message);
@@ -2330,13 +2338,14 @@ export function RobotConsole() {
 
   function startOverToCover() {
     setPressed("remove");
-    window.setTimeout(() => setPressed(null), 220);
     stopEa();
     setTrackedBroker(null);
     setPendingTrade(null);
     setStatus(null);
     clearAccessSession();
-    router.push("/sign-in");
+    // Hard navigate: soft push/replace can leave /app on the empty Lumoedge shell.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- must leave /app after session clear
+    window.location.assign("/sign-in");
   }
 
   function onAction(id: Exclude<ActionId, "add">) {
@@ -2370,7 +2379,8 @@ export function RobotConsole() {
     activeEa?.imageDataUrl || "/media/robot-console-hero-v4.jpg";
   const consoleHeroIsData = Boolean(activeEa?.imageDataUrl);
 
-  if (!sessionReady) {
+  // No activated EA → ink while redirecting to signup cover (never show empty Add Robot shell)
+  if (!sessionReady || !activeEa) {
     return (
       <div
         className="min-h-dvh bg-ink"
