@@ -169,40 +169,8 @@ export function seedAdminState(): AdminState {
 
   return {
     mentors: [mentorA, mentorB, mentorC, mentorD],
-    subscribers: [
-      {
-        id: "sub_1",
-        name: "Amara Sithole",
-        email: "amara@example.com",
-        status: "approved",
-        approvedAt: "2026-11-20T12:00:00.000Z",
-        mentorId: mentorA.id,
-      },
-      {
-        id: "sub_2",
-        name: "Jordan Pike",
-        email: "jordan@example.com",
-        status: "approved",
-        approvedAt: "2026-11-22T09:15:00.000Z",
-        mentorId: mentorD.id,
-      },
-      {
-        id: "sub_3",
-        name: "Sihle Nkosi",
-        email: "sihle@example.com",
-        status: "pending",
-        approvedAt: "2026-12-01T18:00:00.000Z",
-        mentorId: mentorA.id,
-      },
-      {
-        id: "sub_4",
-        name: "Thabo Molefe",
-        email: "thabo@example.com",
-        status: "declined",
-        approvedAt: "2026-11-18T10:00:00.000Z",
-        mentorId: mentorD.id,
-      },
-    ],
+    // No demo subscription rows — Production/admin starts empty.
+    subscribers: [],
     eas: [eaPulse, eaVolt],
     licenseKeys: [
       {
