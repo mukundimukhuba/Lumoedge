@@ -14,6 +14,7 @@ import {
   type LicenseKey,
   type ManagedEa,
   type MentorStatus,
+  type SubscriberStatus,
 } from "@/lib/admin-store";
 
 type NavId =
@@ -125,12 +126,22 @@ function DashboardPanel({ state }: { state: AdminState }) {
         />
         <StatCard
           label="Subscribers"
-          value={state.subscribers.length}
+          value={
+            state.subscribers.filter(
+              (subscriber) => subscriber.status === "approved",
+            ).length
+          }
           hint="Approved app access"
         />
       </div>
     </div>
   );
+}
+
+function matchesQuery(query: string, ...parts: Array<string | null | undefined>) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return parts.some((part) => (part ?? "").toLowerCase().includes(needle));
 }
 
 function MentorsPanel({
@@ -141,10 +152,11 @@ function MentorsPanel({
   onStatus: (id: string, status: MentorStatus) => void;
 }) {
   const [filter, setFilter] = useState<MentorStatus | "all">("all");
-  const rows =
-    filter === "all"
-      ? state.mentors
-      : state.mentors.filter((mentor) => mentor.status === filter);
+  const [query, setQuery] = useState("");
+  const rows = state.mentors.filter((mentor) => {
+    if (filter !== "all" && mentor.status !== filter) return false;
+    return matchesQuery(query, mentor.name, mentor.email);
+  });
 
   return (
     <div>
@@ -154,7 +166,16 @@ function MentorsPanel({
       <p className="mt-2 text-sm text-fog">
         Review mentor registrations — approve, decline, or leave pending.
       </p>
-      <div className="mt-5 flex flex-wrap gap-2">
+      <label className="mt-5 block">
+        <span className="sr-only">Search mentors</span>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name or email"
+          className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+        />
+      </label>
+      <div className="mt-4 flex flex-wrap gap-2">
         {(["all", "pending", "approved", "declined"] as const).map((tab) => (
           <button
             key={tab}
@@ -220,35 +241,148 @@ function MentorsPanel({
   );
 }
 
-function SubscriptionPanel({ state }: { state: AdminState }) {
+function SubscriptionPanel({
+  state,
+  onStatus,
+}: {
+  state: AdminState;
+  onStatus: (id: string, status: SubscriberStatus) => void;
+}) {
+  const [filter, setFilter] = useState<SubscriberStatus | "all">("all");
+  const [query, setQuery] = useState("");
+  const approvedCount = state.subscribers.filter(
+    (subscriber) => subscriber.status === "approved",
+  ).length;
+  const rows = state.subscribers.filter((subscriber) => {
+    if (filter !== "all" && subscriber.status !== filter) return false;
+    const mentor = state.mentors.find((item) => item.id === subscriber.mentorId);
+    return matchesQuery(
+      query,
+      subscriber.name,
+      subscriber.email,
+      mentor?.name,
+    );
+  });
+
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
         Subscription
       </h1>
       <p className="mt-2 text-sm text-fog">
-        People approved to access the app.
+        People requesting or holding app access — approve, decline, or
+        reactivate.
       </p>
+      <label className="mt-5 block">
+        <span className="sr-only">Search subscriptions</span>
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name, email, or mentor"
+          className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+        />
+      </label>
       <p className="mt-4 text-sm font-semibold text-edge">
-        {state.subscribers.length} approved
+        {approvedCount} approved
       </p>
-      <ul className="mt-4 divide-y divide-line border-y border-line">
-        {state.subscribers.map((subscriber) => {
-          const mentor = state.mentors.find(
-            (item) => item.id === subscriber.mentorId,
-          );
-          return (
-            <li key={subscriber.id} className="py-4">
-              <p className="font-semibold text-ivory">{subscriber.name}</p>
-              <p className="mt-1 text-sm text-fog">{subscriber.email}</p>
-              <p className="mt-1 text-xs text-fog">
-                Approved{" "}
-                {new Date(subscriber.approvedAt).toLocaleDateString("en-ZA")}
-                {mentor ? ` · mentor ${mentor.name}` : ""}
-              </p>
-            </li>
-          );
-        })}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(["all", "pending", "approved", "declined"] as const).map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            onClick={() => setFilter(tab)}
+            className={`rounded-full px-3 py-1.5 text-[0.68rem] font-semibold tracking-[0.1em] uppercase ${
+              filter === tab
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ivory"
+                : "border border-line text-fog hover:text-mist"
+            }`}
+          >
+            {tab}
+          </button>
+        ))}
+      </div>
+      <ul className="mt-5 divide-y divide-line border-y border-line">
+        {rows.length === 0 ? (
+          <li className="py-6 text-sm text-fog">
+            No subscriptions in this filter.
+          </li>
+        ) : (
+          rows.map((subscriber) => {
+            const mentor = state.mentors.find(
+              (item) => item.id === subscriber.mentorId,
+            );
+            return (
+              <li
+                key={subscriber.id}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-ivory">{subscriber.name}</p>
+                    <MentorStatusBadge status={subscriber.status} />
+                  </div>
+                  <p className="mt-1 text-sm text-fog">{subscriber.email}</p>
+                  <p className="mt-1 text-xs text-fog">
+                    {subscriber.status === "approved"
+                      ? "Approved"
+                      : subscriber.status === "pending"
+                        ? "Pending since"
+                        : "Declined"}{" "}
+                    {new Date(subscriber.approvedAt).toLocaleDateString("en-ZA")}
+                    {mentor ? ` · mentor ${mentor.name}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "pending")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "pending"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Pending
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "approved")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "approved"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    disabled={subscriber.status !== "declined"}
+                    onClick={() => onStatus(subscriber.id, "approved")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
+                      subscriber.status === "declined"
+                        ? "border-edge text-edge"
+                        : "border-line text-mist"
+                    }`}
+                  >
+                    Reactivate
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onStatus(subscriber.id, "declined")}
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                      subscriber.status === "declined"
+                        ? "border-signal text-signal"
+                        : "border-line text-mist hover:border-mist/50"
+                    }`}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </li>
+            );
+          })
+        )}
       </ul>
     </div>
   );
@@ -1027,7 +1161,26 @@ export function AdminDashboard() {
             />
           ) : null}
           {nav === "subscription" ? (
-            <SubscriptionPanel state={state} />
+            <SubscriptionPanel
+              state={state}
+              onStatus={(id, status) =>
+                update((current) => ({
+                  ...current,
+                  subscribers: current.subscribers.map((subscriber) =>
+                    subscriber.id === id
+                      ? {
+                          ...subscriber,
+                          status,
+                          approvedAt:
+                            status === "approved"
+                              ? new Date().toISOString()
+                              : subscriber.approvedAt,
+                        }
+                      : subscriber,
+                  ),
+                }))
+              }
+            />
           ) : null}
           {nav === "top-mentors" ? <TopMentorsPanel state={state} /> : null}
           {nav === "manage-eas" ? (

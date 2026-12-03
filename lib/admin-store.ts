@@ -8,10 +8,13 @@ export type Mentor = {
   registeredAt: string;
 };
 
+export type SubscriberStatus = MentorStatus;
+
 export type Subscriber = {
   id: string;
   name: string;
   email: string;
+  status: SubscriberStatus;
   approvedAt: string;
   mentorId: string | null;
 };
@@ -154,6 +157,7 @@ export function seedAdminState(): AdminState {
         id: "sub_1",
         name: "Amara Sithole",
         email: "amara@example.com",
+        status: "approved",
         approvedAt: "2026-11-20T12:00:00.000Z",
         mentorId: mentorA.id,
       },
@@ -161,6 +165,7 @@ export function seedAdminState(): AdminState {
         id: "sub_2",
         name: "Jordan Pike",
         email: "jordan@example.com",
+        status: "approved",
         approvedAt: "2026-11-22T09:15:00.000Z",
         mentorId: mentorD.id,
       },
@@ -168,8 +173,17 @@ export function seedAdminState(): AdminState {
         id: "sub_3",
         name: "Sihle Nkosi",
         email: "sihle@example.com",
+        status: "pending",
         approvedAt: "2026-12-01T18:00:00.000Z",
         mentorId: mentorA.id,
+      },
+      {
+        id: "sub_4",
+        name: "Thabo Molefe",
+        email: "thabo@example.com",
+        status: "declined",
+        approvedAt: "2026-11-18T10:00:00.000Z",
+        mentorId: mentorD.id,
       },
     ],
     eas: [eaPulse, eaVolt],
@@ -257,10 +271,16 @@ function normalizeState(raw: Partial<AdminState>): AdminState {
     holderEmail: key.holderEmail || "",
     mentorId: key.mentorId ?? null,
   }));
+  const subscribers = (raw.subscribers ?? seeded.subscribers).map((sub) => ({
+    ...sub,
+    status: sub.status ?? ("approved" as SubscriberStatus),
+    mentorId: sub.mentorId ?? null,
+  }));
   return {
     ...seeded,
     ...raw,
     licenseKeys,
+    subscribers,
     brokerConnections: raw.brokerConnections ?? seeded.brokerConnections,
     tradePushes: raw.tradePushes ?? [],
     calendarEvents: raw.calendarEvents ?? seeded.calendarEvents,
