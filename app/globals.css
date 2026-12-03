@@ -156,6 +156,15 @@ body {
   }
 }
 
+@keyframes radar-sweep {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .console-filament {
   background: radial-gradient(
     closest-side,
@@ -207,6 +216,11 @@ body {
   animation: ea-bubble-float 3.6s ease-in-out infinite;
 }
 
+.console-radar-sweep {
+  transform-origin: 100px 100px;
+  animation: radar-sweep 3.2s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
   .animate-rise-delay-1,
@@ -221,7 +235,8 @@ body {
   .console-filament,
   .console-hero-media,
   .console-cta-sheen,
-  .console-ea-bubble {
+  .console-ea-bubble,
+  .console-radar-sweep {
     animation: none;
   }
 }

@@ -641,11 +641,103 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
+function ScannerRadar({ previewUrl }: { previewUrl: string | null }) {
+  return (
+    <div className="relative mx-auto mt-6 aspect-square w-[min(100%,18.5rem)]">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-[-12%] rounded-full bg-[radial-gradient(circle,color-mix(in_oklab,var(--cta-from)_35%,transparent)_0%,transparent_68%)] blur-md"
+      />
+      <svg
+        viewBox="0 0 200 200"
+        className="relative z-10 h-full w-full"
+        aria-hidden
+      >
+        <defs>
+          <radialGradient id="radar-fade" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="var(--cta-from)" stopOpacity="0.18" />
+            <stop offset="70%" stopColor="var(--cta-from)" stopOpacity="0.05" />
+            <stop offset="100%" stopColor="var(--cta-from)" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <circle cx="100" cy="100" r="96" fill="url(#radar-fade)" />
+        {[30, 52, 74, 96].map((r) => (
+          <circle
+            key={r}
+            cx="100"
+            cy="100"
+            r={r}
+            fill="none"
+            stroke="var(--cta-from)"
+            strokeOpacity="0.55"
+            strokeWidth="1"
+          />
+        ))}
+        <line
+          x1="100"
+          y1="4"
+          x2="100"
+          y2="196"
+          stroke="var(--cta-from)"
+          strokeOpacity="0.45"
+          strokeWidth="1"
+        />
+        <line
+          x1="4"
+          y1="100"
+          x2="196"
+          y2="100"
+          stroke="var(--cta-from)"
+          strokeOpacity="0.45"
+          strokeWidth="1"
+        />
+        <g className="console-radar-sweep origin-center">
+          <path
+            d="M100 100 L100 8 A92 92 0 0 1 168 42 Z"
+            fill="var(--cta-from)"
+            fillOpacity="0.22"
+          />
+          <line
+            x1="100"
+            y1="100"
+            x2="100"
+            y2="8"
+            stroke="var(--cta-from)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </g>
+        <circle cx="100" cy="100" r="3.5" fill="var(--cta-from)" />
+      </svg>
+      {previewUrl ? (
+        <div className="pointer-events-none absolute inset-[18%] overflow-hidden rounded-full border border-[color-mix(in_oklab,var(--cta-from)_40%,transparent)]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={previewUrl}
+            alt=""
+            className="h-full w-full object-cover opacity-80"
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ScanPanel({ onBack }: { onBack: () => void }) {
-  const inputId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const uploadId = useId();
+  const cameraId = useId();
+  const uploadRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [autoOpenTrades, setAutoOpenTrades] = useState(true);
+  const [radarReady, setRadarReady] = useState(false);
+
+  useEffect(() => {
+    if (previewUrl) return;
+    const readyTimer = window.setTimeout(() => setRadarReady(true), 1600);
+    return () => window.clearTimeout(readyTimer);
+  }, [previewUrl]);
 
   useEffect(() => {
     return () => {
@@ -663,87 +755,199 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
 
   function clearPreview() {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setRadarReady(false);
     setPreviewUrl(null);
     setFileName(null);
-    if (inputRef.current) inputRef.current.value = "";
+    if (uploadRef.current) uploadRef.current.value = "";
+    if (cameraRef.current) cameraRef.current.value = "";
   }
 
+  const statusLabel = previewUrl
+    ? "Scanning"
+    : radarReady
+      ? "Ready"
+      : "Initialising";
+
   return (
-    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/95 text-ivory backdrop-blur-md">
-      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-2 sm:px-8">
         <button
           type="button"
           onClick={onBack}
-          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-ivory"
+          aria-label="Back"
         >
-          Back
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" aria-hidden>
+            <path
+              d="M14.5 6.5 9 12l5.5 5.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
-        <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
-          Scan
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--cta-from)_70%,transparent)] px-3 py-1 text-sm font-semibold text-ivory">
+          <svg
+            viewBox="0 0 24 24"
+            className="h-3.5 w-3.5 text-[var(--cta-from)]"
+            fill="currentColor"
+            aria-hidden
+          >
+            <path d="M13 2 4 14h6l-1 8 11-14h-7l1-6Z" />
+          </svg>
+          12
         </span>
       </header>
+
       <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-8 sm:px-8">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+        <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-fog uppercase">
+          Edges
+        </p>
+        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
           Chart Scanner
         </h1>
-        <p className="mt-2 text-sm text-fog">
-          Upload an MT5 chart screenshot. Preview stays on-device for now —
-          nothing is uploaded.
+
+        <ScannerRadar previewUrl={previewUrl} />
+
+        <p className="mt-4 text-center text-sm font-bold tracking-[0.22em] text-ivory uppercase">
+          {statusLabel}
+        </p>
+        <p className="mt-1 text-center text-xs text-fog">
+          {previewUrl
+            ? fileName
+              ? `Preview on-device · ${fileName}`
+              : "Chart locked in radar · on-device only"
+            : "Upload an MT5 chart — it appears inside the radar"}
         </p>
 
         <input
-          ref={inputRef}
-          id={inputId}
+          ref={uploadRef}
+          id={uploadId}
           type="file"
           accept="image/*"
           className="sr-only"
           onChange={onFileChange}
         />
+        <input
+          ref={cameraRef}
+          id={cameraId}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          onChange={onFileChange}
+        />
 
-        {!previewUrl ? (
+        <div className="mt-6 grid grid-cols-2 gap-3">
           <label
-            htmlFor={inputId}
-            className="mt-8 flex min-h-56 cursor-pointer flex-col items-center justify-center border border-dashed border-line px-6 py-10 text-center transition-colors hover:border-signal/50 hover:bg-white/[0.02]"
+            htmlFor={uploadId}
+            className="cursor-pointer rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 transition-colors hover:bg-white/[0.02]"
           >
-            <IconScan className="h-8 w-8 text-mist" />
-            <span className="mt-4 text-sm font-semibold tracking-[0.12em] text-ivory uppercase">
-              Upload MT5 screenshot
-            </span>
-            <span className="mt-2 max-w-xs text-xs leading-relaxed text-fog">
-              PNG or JPG from MetaTrader 5. Client-side preview only.
-            </span>
-          </label>
-        ) : (
-          <div className="mt-8 flex flex-1 flex-col">
-            <div className="relative min-h-56 overflow-hidden border border-line bg-ink-elevated">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={previewUrl}
-                alt={fileName ? `Preview of ${fileName}` : "Chart preview"}
-                className="max-h-[50vh] w-full object-contain"
+            <svg
+              viewBox="0 0 24 24"
+              className="h-5 w-5 text-[var(--cta-from)]"
+              fill="none"
+              aria-hidden
+            >
+              <path
+                d="M7 16a4.5 4.5 0 0 1 .4-9 5.5 5.5 0 0 1 10.5 1.6A3.8 3.8 0 0 1 18 16"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
               />
-            </div>
-            <p className="mt-3 truncate text-xs text-fog">{fileName}</p>
-            <div className="mt-5 flex flex-wrap gap-3">
-              <label
-                htmlFor={inputId}
-                className="inline-flex cursor-pointer items-center justify-center border border-line px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-mist uppercase transition-colors hover:border-edge/40 hover:text-ivory"
-              >
-                Replace
-              </label>
-              <button
-                type="button"
-                onClick={clearPreview}
-                className="inline-flex items-center justify-center border border-line px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-mist uppercase transition-colors hover:border-signal/40 hover:text-ivory"
-              >
-                Clear
-              </button>
-            </div>
-            <p className="mt-6 text-xs leading-relaxed text-fog">
-              Scan analysis is stubbed — connect vision/processing when ready.
+              <path
+                d="M12 19V10m0 0-3 3m3-3 3 3"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span className="mt-3 block text-sm font-bold text-ivory">
+              Upload
+            </span>
+            <span className="mt-0.5 block text-xs text-fog">MT5 screenshot</span>
+          </label>
+          <label
+            htmlFor={cameraId}
+            className="cursor-pointer rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 transition-colors hover:bg-white/[0.02]"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="h-5 w-5 text-[var(--cta-from)]"
+              fill="none"
+              aria-hidden
+            >
+              <path
+                d="M4 8.5h3l1.4-2h7.2l1.4 2H20a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19.5H4A1.5 1.5 0 0 1 2.5 18v-8A1.5 1.5 0 0 1 4 8.5Z"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              />
+              <circle
+                cx="12"
+                cy="13.5"
+                r="3.2"
+                stroke="currentColor"
+                strokeWidth="1.7"
+              />
+            </svg>
+            <span className="mt-3 block text-sm font-bold text-ivory">
+              Camera
+            </span>
+            <span className="mt-0.5 block text-xs text-fog">Snap the screen</span>
+          </label>
+        </div>
+
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-ivory">Auto Open Trades</p>
+            <p className="mt-0.5 text-xs text-fog">
+              {autoOpenTrades
+                ? "ON — opens on Buy/Sell signal (OrderSend)"
+                : "OFF — signals only, no auto OrderSend"}
             </p>
           </div>
-        )}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoOpenTrades}
+            onClick={() => setAutoOpenTrades((value) => !value)}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+              autoOpenTrades
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))]"
+                : "bg-[#2a313c]"
+            }`}
+          >
+            <span
+              aria-hidden
+              className={`absolute top-0.5 h-6 w-6 rounded-full bg-edge shadow transition-transform ${
+                autoOpenTrades ? "translate-x-5" : "translate-x-0.5"
+              }`}
+            />
+          </button>
+        </div>
+
+        {previewUrl ? (
+          <div className="mt-3 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={clearPreview}
+              className="inline-flex items-center justify-center border border-line px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-mist uppercase transition-colors hover:border-signal/40 hover:text-ivory"
+            >
+              Clear radar
+            </button>
+          </div>
+        ) : null}
+
+        <div className="mt-7">
+          <p className="text-[0.65rem] font-semibold tracking-[0.2em] text-fog uppercase">
+            History
+          </p>
+          <p className="mt-2 text-sm text-fog">
+            No scans yet today · clears at 00:00 Africa/Johannesburg
+          </p>
+        </div>
       </div>
     </div>
   );
