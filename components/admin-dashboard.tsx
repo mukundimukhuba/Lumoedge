@@ -1163,7 +1163,9 @@ export function AdminDashboard() {
           {nav === "subscription" ? (
             <SubscriptionPanel
               state={state}
-              onStatus={(id, status) =>
+              onStatus={(id, status) => {
+                const approvedAt =
+                  status === "approved" ? new Date().toISOString() : null;
                 update((current) => ({
                   ...current,
                   subscribers: current.subscribers.map((subscriber) =>
@@ -1171,15 +1173,12 @@ export function AdminDashboard() {
                       ? {
                           ...subscriber,
                           status,
-                          approvedAt:
-                            status === "approved"
-                              ? new Date().toISOString()
-                              : subscriber.approvedAt,
+                          approvedAt: approvedAt ?? subscriber.approvedAt,
                         }
                       : subscriber,
                   ),
-                }))
-              }
+                }));
+              }}
             />
           ) : null}
           {nav === "top-mentors" ? <TopMentorsPanel state={state} /> : null}
@@ -1202,15 +1201,14 @@ export function AdminDashboard() {
           {nav === "license-keys" ? (
             <LicenseKeysPanel
               state={state}
-              onGenerate={(input) =>
+              onGenerate={(input) => {
+                // Create outside setState — StrictMode can run updaters twice.
+                const key = newLicenseKey(input);
                 update((current) => ({
                   ...current,
-                  licenseKeys: [
-                    newLicenseKey(input),
-                    ...current.licenseKeys,
-                  ],
-                }))
-              }
+                  licenseKeys: [key, ...current.licenseKeys],
+                }));
+              }}
               onRevoke={(id) =>
                 update((current) => ({
                   ...current,
@@ -1225,26 +1223,25 @@ export function AdminDashboard() {
           {nav === "self-hosting" ? (
             <SelfHostingPanel
               state={state}
-              onSendTrade={(input) =>
+              onSendTrade={(input) => {
+                const trade = newTradePush(input);
                 update((current) => ({
                   ...current,
-                  tradePushes: [newTradePush(input), ...current.tradePushes],
-                }))
-              }
+                  tradePushes: [trade, ...current.tradePushes],
+                }));
+              }}
             />
           ) : null}
           {nav === "add-signal" ? (
             <AddSignalPanel
               state={state}
-              onAdd={(input) =>
+              onAdd={(input) => {
+                const event = newCalendarEvent(input);
                 update((current) => ({
                   ...current,
-                  calendarEvents: [
-                    newCalendarEvent(input),
-                    ...current.calendarEvents,
-                  ],
-                }))
-              }
+                  calendarEvents: [event, ...current.calendarEvents],
+                }));
+              }}
             />
           ) : null}
         </main>
