@@ -9,6 +9,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
@@ -953,65 +954,12 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
-type BrokerCompany = {
-  id: string;
-  name: string;
-  region: string;
-  accent: string;
-  servers: string[];
+type LiveBrokerCompany = {
+  companyName: string;
+  logoUrl: string;
+  domain: string | null;
+  servers: { name: string; access: string[] }[];
 };
-
-const BROKER_CATALOG: BrokerCompany[] = [
-  {
-    id: "exness-sc",
-    name: "Exness (SC) Ltd",
-    region: "Seychelles",
-    accent: "#f5a623",
-    servers: ["Exness-MT5Real5", "Exness-MT5Real8", "Exness-MT5Trial7"],
-  },
-  {
-    id: "razor",
-    name: "Razor Markets",
-    region: "South Africa",
-    accent: "#e11d48",
-    servers: ["RazorMarkets-Live", "RazorMarkets-Demo"],
-  },
-  {
-    id: "accumarkets",
-    name: "Accumarkets",
-    region: "South Africa",
-    accent: "#0ea5e9",
-    servers: ["Accumarkets-MT5", "Accumarkets-MT5Demo"],
-  },
-  {
-    id: "rcg",
-    name: "RCG Markets",
-    region: "South Africa",
-    accent: "#a855f7",
-    servers: ["RCGMarkets-Live", "RCGMarkets-Demo"],
-  },
-  {
-    id: "banxso",
-    name: "Banxso",
-    region: "South Africa",
-    accent: "#22c55e",
-    servers: ["Banxso-MT5", "Banxso-MT5Demo"],
-  },
-  {
-    id: "scope",
-    name: "Scope Markets",
-    region: "South Africa",
-    accent: "#fb7185",
-    servers: ["ScopeMarkets-Live", "ScopeMarkets-Demo"],
-  },
-  {
-    id: "xm-global",
-    name: "XM Global",
-    region: "Belize",
-    accent: "#ef4444",
-    servers: ["XMGlobal-MT5 2", "XMGlobal-MT5 4", "XMGlobal-Demo"],
-  },
-];
 
 type AppThemeId = "ember" | "signal" | "edge" | "ivory";
 
@@ -1055,33 +1003,102 @@ const APP_THEMES: {
 function MetatraderPanel({
   onHome,
   onSettings,
+  onBrokerConnected,
 }: {
   onHome: () => void;
   onSettings: () => void;
+  onBrokerConnected?: (broker: {
+    companyName: string;
+    server: string;
+    logoUrl: string;
+    domain: string | null;
+  } | null) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [selectedBroker, setSelectedBroker] = useState<BrokerCompany | null>(
+  const [results, setResults] = useState<LiveBrokerCompany[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchSource, setSearchSource] = useState<string | null>(null);
+  const [selectedBroker, setSelectedBroker] = useState<LiveBrokerCompany | null>(
     null,
   );
   const [selectedServer, setSelectedServer] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState<{
-    broker: string;
+    companyName: string;
     server: string;
+    logoUrl: string;
+    domain: string | null;
   } | null>(null);
 
-  const normalized = query.trim().toLowerCase();
-  const brokers = BROKER_CATALOG.filter((broker) => {
-    if (!normalized) return true;
-    return (
-      broker.name.toLowerCase().includes(normalized) ||
-      broker.region.toLowerCase().includes(normalized)
-    );
-  });
+  useEffect(() => {
+    const company = query.trim();
+    if (company.length < 2) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const response = await fetch(
+          `/api/brokers/search?company=${encodeURIComponent(company)}`,
+          { signal: controller.signal, cache: "no-store" },
+        );
+        const payload = (await response.json()) as {
+          ok: boolean;
+          source?: string;
+          companies?: LiveBrokerCompany[];
+          error?: string;
+        };
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.error || "Broker search failed");
+        }
+        setResults(
+          (payload.companies ?? []).map((row) => {
+            const raw = row as LiveBrokerCompany & {
+              results?: { name: string; access: string[] }[];
+            };
+            return {
+              companyName: raw.companyName,
+              logoUrl: raw.logoUrl,
+              domain: raw.domain,
+              servers: raw.servers?.length
+                ? raw.servers
+                : (raw.results ?? []).map((server) => ({
+                    name: server.name,
+                    access: server.access ?? [],
+                  })),
+            };
+          }),
+        );
+        setSearchSource(payload.source ?? null);
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setResults([]);
+        setSearchError(
+          error instanceof Error ? error.message : "Broker search failed",
+        );
+        setSearchSource(null);
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
+      }
+    }, 350);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  const activeQuery = query.trim();
+  const brokersVisible = activeQuery.length >= 2 ? results : [];
+  const errorVisible = activeQuery.length >= 2 ? searchError : null;
+  const searchingVisible = activeQuery.length >= 2 && searching;
 
   function goBackStep() {
     if (connected) {
       setConnected(null);
+      onBrokerConnected?.(null);
       setSelectedServer(null);
       setSelectedBroker(null);
       return;
@@ -1098,11 +1115,15 @@ function MetatraderPanel({
     if (!selectedBroker || !selectedServer) return;
     setConnecting(true);
     window.setTimeout(() => {
-      setConnecting(false);
-      setConnected({
-        broker: selectedBroker.name,
+      const next = {
+        companyName: selectedBroker.companyName,
         server: selectedServer,
-      });
+        logoUrl: selectedBroker.logoUrl,
+        domain: selectedBroker.domain,
+      };
+      setConnecting(false);
+      setConnected(next);
+      onBrokerConnected?.(next);
     }, 700);
   }
 
@@ -1139,14 +1160,15 @@ function MetatraderPanel({
             Connect broker
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-fog">
-            Search MetaQuotes companies (e.g. Exness (SC) Ltd), pick the
-            numbered MT5 server from your terminal, then connect · local
-            catalog.
+            Search real MetaQuotes companies, pick the MT5 server from your
+            terminal, then connect. Logos are tracked per company.
           </p>
           <p className="mt-3 text-sm font-medium text-edge">
             {connected
               ? `Connected · ${connected.server}`
-              : "MT5 bridge ready · 112ms"}
+              : searchSource
+                ? `Live search · ${searchSource.replace(/^https?:\/\//, "")}`
+                : "Bridge · http://134.209.68.188"}
           </p>
 
           {connected ? (
@@ -1154,16 +1176,32 @@ function MetatraderPanel({
               <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
                 Active link
               </p>
-              <p className="mt-2 text-lg font-semibold text-ivory">
-                {connected.broker}
-              </p>
-              <p className="mt-1 font-mono text-sm text-fog">
-                {connected.server}
-              </p>
+              <div className="mt-3 flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={connected.logoUrl}
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-full bg-white object-contain p-1"
+                />
+                <div className="min-w-0">
+                  <p className="truncate text-lg font-semibold text-ivory">
+                    {connected.companyName}
+                  </p>
+                  <p className="mt-0.5 font-mono text-sm text-fog">
+                    {connected.server}
+                  </p>
+                  {connected.domain ? (
+                    <p className="mt-0.5 text-xs text-fog">{connected.domain}</p>
+                  ) : null}
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   setConnected(null);
+                  onBrokerConnected?.(null);
                   setSelectedServer(null);
                   setSelectedBroker(null);
                 }}
@@ -1174,24 +1212,48 @@ function MetatraderPanel({
             </div>
           ) : selectedBroker ? (
             <div className="mt-6">
-              <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
-                MT5 server · {selectedBroker.name}
-              </p>
-              <ul className="mt-3 divide-y divide-line border-y border-line">
+              <div className="flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={selectedBroker.logoUrl}
+                  alt=""
+                  width={40}
+                  height={40}
+                  className="h-10 w-10 rounded-full bg-white object-contain p-1"
+                />
+                <div className="min-w-0">
+                  <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+                    MT5 server
+                  </p>
+                  <p className="truncate font-semibold text-ivory">
+                    {selectedBroker.companyName}
+                  </p>
+                </div>
+              </div>
+              <ul className="mt-4 divide-y divide-line border-y border-line">
                 {selectedBroker.servers.map((server) => {
-                  const active = selectedServer === server;
+                  const active = selectedServer === server.name;
                   return (
-                    <li key={server}>
+                    <li key={server.name}>
                       <button
                         type="button"
-                        onClick={() => setSelectedServer(server)}
-                        className={`flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors ${
+                        onClick={() => setSelectedServer(server.name)}
+                        className={`flex w-full items-start justify-between gap-3 py-3.5 text-left transition-colors ${
                           active ? "text-signal" : "text-ivory hover:text-mist"
                         }`}
                       >
-                        <span className="font-mono text-sm">{server}</span>
+                        <span className="min-w-0">
+                          <span className="block font-mono text-sm">
+                            {server.name}
+                          </span>
+                          {server.access[0] ? (
+                            <span className="mt-1 block truncate text-[0.65rem] text-fog">
+                              {server.access.slice(0, 2).join(" · ")}
+                            </span>
+                          ) : null}
+                        </span>
                         <span
-                          className={`h-4 w-4 rounded-full border ${
+                          className={`mt-1 h-4 w-4 shrink-0 rounded-full border ${
                             active
                               ? "border-signal bg-signal"
                               : "border-line bg-transparent"
@@ -1248,13 +1310,21 @@ function MetatraderPanel({
               </label>
 
               <ul className="mt-4 divide-y divide-line border-y border-line">
-                {brokers.length === 0 ? (
+                {searchingVisible ? (
+                  <li className="py-5 text-sm text-fog">Searching companies…</li>
+                ) : errorVisible ? (
+                  <li className="py-5 text-sm text-signal">{errorVisible}</li>
+                ) : activeQuery.length < 2 ? (
+                  <li className="py-5 text-sm text-fog">
+                    Type a company name to search live MetaQuotes servers.
+                  </li>
+                ) : brokersVisible.length === 0 ? (
                   <li className="py-5 text-sm text-fog">
                     No matching companies.
                   </li>
                 ) : (
-                  brokers.map((broker) => (
-                    <li key={broker.id}>
+                  brokersVisible.map((broker) => (
+                    <li key={broker.companyName}>
                       <button
                         type="button"
                         onClick={() => {
@@ -1263,19 +1333,22 @@ function MetatraderPanel({
                         }}
                         className="flex w-full items-center gap-3 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
                       >
-                        <span
-                          aria-hidden
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-ink"
-                          style={{ backgroundColor: broker.accent }}
-                        >
-                          {broker.name.slice(0, 2).toUpperCase()}
-                        </span>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={broker.logoUrl}
+                          alt=""
+                          width={40}
+                          height={40}
+                          className="h-10 w-10 shrink-0 rounded-full bg-white object-contain p-1"
+                        />
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-semibold text-ivory">
-                            {broker.name}
+                            {broker.companyName}
                           </span>
                           <span className="mt-0.5 block text-xs text-fog">
-                            {broker.region}
+                            {broker.servers.length} MT5 server
+                            {broker.servers.length === 1 ? "" : "s"}
+                            {broker.domain ? ` · ${broker.domain}` : ""}
                           </span>
                         </span>
                         <svg
@@ -1525,23 +1598,105 @@ function SettingsPanel({
 
 function EaControlBubble({
   onOpen,
+  logoUrl,
 }: {
   onOpen: () => void;
+  logoUrl?: string | null;
 }) {
+  const bubbleRef = useRef<HTMLButtonElement>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    moved: boolean;
+  } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+
+  function clamp(nextX: number, nextY: number) {
+    const size = 56;
+    const margin = 8;
+    const maxX = Math.max(margin, window.innerWidth - size - margin);
+    const maxY = Math.max(margin, window.innerHeight - size - margin);
+    return {
+      x: Math.min(maxX, Math.max(margin, nextX)),
+      y: Math.min(maxY, Math.max(margin, nextY)),
+    };
+  }
+
+  function onPointerDown(event: ReactPointerEvent<HTMLButtonElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const origin = pos ?? { x: rect.left, y: rect.top };
+    if (!pos) setPos(origin);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - origin.x,
+      offsetY: event.clientY - origin.y,
+      moved: false,
+    };
+  }
+
+  function onPointerMove(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const next = clamp(
+      event.clientX - drag.offsetX,
+      event.clientY - drag.offsetY,
+    );
+    if (
+      Math.abs(next.x - (pos?.x ?? next.x)) > 3 ||
+      Math.abs(next.y - (pos?.y ?? next.y)) > 3
+    ) {
+      drag.moved = true;
+    }
+    setPos(next);
+  }
+
+  function onPointerUp(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      /* already released */
+    }
+    if (!drag.moved) onOpen();
+  }
+
   return (
     <button
+      ref={bubbleRef}
       type="button"
-      onClick={onOpen}
-      aria-label="Open EA controls"
-      className="console-ea-bubble fixed right-4 bottom-[max(5.5rem,env(safe-area-inset-bottom)+4.5rem)] z-40 h-14 w-14 overflow-hidden rounded-full border border-white/25 bg-ink-elevated shadow-[0_10px_28px_rgba(0,0,0,0.55)] transition-transform duration-200 hover:scale-105 active:scale-95 sm:right-6"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      aria-label="Open EA controls (drag to move)"
+      style={pos ? { left: pos.x, top: pos.y } : undefined}
+      className={`console-ea-bubble fixed z-40 h-14 w-14 touch-none overflow-hidden rounded-full border border-white/25 bg-ink-elevated shadow-[0_10px_28px_rgba(0,0,0,0.55)] active:scale-95 ${
+        pos
+          ? ""
+          : "right-4 bottom-[max(5.5rem,env(safe-area-inset-bottom)+4.5rem)] sm:right-6"
+      }`}
     >
-      <Image
-        src="/media/robot-console-hero-v4.jpg"
-        alt=""
-        fill
-        sizes="56px"
-        className="object-cover object-[center_18%]"
-      />
+      {logoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={logoUrl}
+          alt=""
+          className="absolute inset-0 h-full w-full bg-white object-contain p-2"
+        />
+      ) : (
+        <Image
+          src="/media/robot-console-hero-v4.jpg"
+          alt=""
+          fill
+          sizes="56px"
+          className="object-cover object-[center_18%]"
+          draggable={false}
+        />
+      )}
       <span
         aria-hidden
         className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 rounded-full border border-ink bg-edge"
@@ -1688,6 +1843,12 @@ export function RobotConsole() {
     "EA idle — press START on Home.",
   ]);
   const [themeId, setThemeId] = useState<AppThemeId>("signal");
+  const [trackedBroker, setTrackedBroker] = useState<{
+    companyName: string;
+    server: string;
+    logoUrl: string;
+    domain: string | null;
+  } | null>(null);
 
   useEffect(() => {
     if (!status) return;
@@ -1765,6 +1926,7 @@ export function RobotConsole() {
       <MetatraderPanel
         onHome={() => setView("home")}
         onSettings={() => setView("settings")}
+        onBrokerConnected={setTrackedBroker}
       />
     ) : view === "settings" ? (
       <SettingsPanel
@@ -1895,7 +2057,10 @@ export function RobotConsole() {
     <>
       {shell}
       {eaRunning && !eaMenuOpen ? (
-        <EaControlBubble onOpen={() => setEaMenuOpen(true)} />
+        <EaControlBubble
+          onOpen={() => setEaMenuOpen(true)}
+          logoUrl={trackedBroker?.logoUrl}
+        />
       ) : null}
       {eaMenuOpen ? (
         <EaControlMenu
