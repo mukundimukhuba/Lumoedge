@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #06080c;
+  --ink-elevated: #0d1218;
+  --mist: #c8d2dc;
+  --fog: #8a97a6;
+  --ivory: #f2f0e9;
+  --edge: #6fd6b0;
+  --edge-deep: #2f8f74;
+  --ember: #d8b56a;
+  --line: rgba(242, 240, 233, 0.12);
+  --background: var(--ink);
+  --foreground: var(--ivory);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-ink: var(--ink);
+  --color-ink-elevated: var(--ink-elevated);
+  --color-mist: var(--mist);
+  --color-fog: var(--fog);
+  --color-ivory: var(--ivory);
+  --color-edge: var(--edge);
+  --color-edge-deep: var(--edge-deep);
+  --color-ember: var(--ember);
+  --color-line: var(--line);
+  --font-sans: var(--font-figtree);
+  --font-display: var(--font-syne);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-figtree), system-ui, sans-serif;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--edge) 40%, transparent);
+  color: var(--ivory);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drift-light {
+  0%,
+  100% {
+    transform: translate3d(-4%, 0, 0) scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(4%, -2%, 0) scale(1.05);
+    opacity: 0.85;
+  }
+}
+
+@keyframes soft-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+.animate-rise {
+  animation: rise-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-rise-delay-1 {
+  animation: rise-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+
+.animate-rise-delay-2 {
+  animation: rise-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.24s both;
+}
+
+.animate-rise-delay-3 {
+  animation: rise-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both;
+}
+
+.light-band {
+  animation: drift-light 14s ease-in-out infinite;
+}
+
+.light-pulse {
+  animation: soft-pulse 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-rise-delay-1,
+  .animate-rise-delay-2,
+  .animate-rise-delay-3,
+  .light-band,
+  .light-pulse {
+    animation: none;
+  }
+}

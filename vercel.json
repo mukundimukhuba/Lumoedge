@@ -1,17 +1,4 @@
 {
-  "regions": ["cpt1"],
-  "outputDirectory": ".",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api?__path=$1" }
-  ],
-  "functions": {
-    "api/index.js": {
-      "memory": 128,
-      "maxDuration": 10
-    },
-    "api/[...path].js": {
-      "memory": 128,
-      "maxDuration": 10
-    }
-  }
+  "framework": "nextjs",
+  "regions": ["cpt1"]
 }
