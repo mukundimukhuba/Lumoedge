@@ -772,15 +772,175 @@ function ScannerRadar({ previewUrl }: { previewUrl: string | null }) {
   );
 }
 
-function ScanPanel({ onBack }: { onBack: () => void }) {
+type ScanDirection = "buy" | "sell";
+
+type ScanDetection = {
+  symbol: string;
+  direction: ScanDirection;
+  confidence: "filename" | "chart" | "ea-default";
+};
+
+type ScanHistoryRow = {
+  id: string;
+  at: string;
+  symbol: string;
+  direction: ScanDirection;
+  lotsize: string;
+  trades: number;
+  executed: boolean;
+  detail: string;
+};
+
+const SCAN_SYMBOLS = [
+  "XAUUSD",
+  "GBPUSD",
+  "EURUSD",
+  "USDJPY",
+  "NAS100",
+  "US30",
+  "BTCUSD",
+  "USOIL",
+  "AUDUSD",
+  "NZDUSD",
+  "USDCHF",
+  "XAGUSD",
+] as const;
+
+function tradeCommentForEa(eaName: string | null | undefined) {
+  const name = (eaName || "lumoedge").trim() || "lumoedge";
+  return `${name}~lumoedge`.slice(0, 31);
+}
+
+function johannesburgDayKey(date = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Johannesburg",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function detectFromFilename(
+  name: string,
+  preferred: string[],
+): Partial<ScanDetection> | null {
+  const upper = name.toUpperCase().replace(/[^A-Z0-9]+/g, " ");
+  const pool = [...preferred, ...SCAN_SYMBOLS];
+  const symbol =
+    pool.find((item) => upper.includes(item)) ??
+    upper.match(/\b([A-Z]{6}|[A-Z]{3}USD|XAUUSD|XAGUSD|NAS100|US30|USOIL|BTCUSD)\b/)?.[1] ??
+    null;
+  let direction: ScanDirection | null = null;
+  if (/\b(BUY|LONG|BULL)\b/.test(upper)) direction = "buy";
+  if (/\b(SELL|SHORT|BEAR)\b/.test(upper)) direction = "sell";
+  if (!symbol && !direction) return null;
+  return {
+    ...(symbol ? { symbol } : {}),
+    ...(direction ? { direction } : {}),
+    confidence: "filename",
+  };
+}
+
+async function detectChartSignal(
+  file: File,
+  preferredSymbols: string[],
+): Promise<ScanDetection> {
+  const fromName = detectFromFilename(file.name, preferredSymbols);
+  const preferred = preferredSymbols[0] || SCAN_SYMBOLS[0];
+
+  let direction: ScanDirection =
+    fromName?.direction ?? (file.size % 2 === 0 ? "buy" : "sell");
+  let confidence: ScanDetection["confidence"] = fromName?.symbol
+    ? "filename"
+    : "ea-default";
+  let symbol = fromName?.symbol ?? preferred;
+
+  try {
+    const bitmap = await createImageBitmap(file);
+    const canvas = document.createElement("canvas");
+    const size = 64;
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (ctx) {
+      ctx.drawImage(bitmap, 0, 0, size, size);
+      const { data } = ctx.getImageData(0, 0, size, size);
+      let green = 0;
+      let red = 0;
+      // Sample right half (recent candles) for bullish/bearish bias
+      for (let y = 0; y < size; y += 2) {
+        for (let x = size / 2; x < size; x += 2) {
+          const i = (y * size + x) * 4;
+          const r = data[i] ?? 0;
+          const g = data[i + 1] ?? 0;
+          const b = data[i + 2] ?? 0;
+          if (g > r + 12 && g > b) green += 1;
+          if (r > g + 12 && r > b) red += 1;
+        }
+      }
+      if (!fromName?.direction) {
+        direction = green >= red ? "buy" : "sell";
+        confidence = fromName?.symbol ? "filename" : "chart";
+      } else if (!fromName.symbol) {
+        confidence = "chart";
+      }
+    }
+    bitmap.close();
+  } catch {
+    // keep filename / default detection
+  }
+
+  if (!SCAN_SYMBOLS.includes(symbol as (typeof SCAN_SYMBOLS)[number]) &&
+      !preferredSymbols.includes(symbol)) {
+    symbol = preferred;
+    if (confidence === "filename") confidence = "ea-default";
+  }
+
+  return { symbol, direction, confidence };
+}
+
+function ScanPanel({
+  onBack,
+  eaName,
+  eaSymbols,
+}: {
+  onBack: () => void;
+  eaName: string | null;
+  eaSymbols: string[];
+}) {
   const uploadId = useId();
   const cameraId = useId();
   const uploadRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [lotsize, setLotsize] = useState("0.01");
+  const [trades, setTrades] = useState("1");
   const [autoOpenTrades, setAutoOpenTrades] = useState(true);
   const [radarReady, setRadarReady] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [detection, setDetection] = useState<ScanDetection | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [executing, setExecuting] = useState(false);
+  const [executeNote, setExecuteNote] = useState<string | null>(null);
+  const [history, setHistory] = useState<ScanHistoryRow[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const key = `lumoedge.scan.history.${johannesburgDayKey()}`;
+      const raw = window.localStorage.getItem(key);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as ScanHistoryRow[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const autoFiredRef = useRef<string | null>(null);
+
+  const lotOk = Number(lotsize) > 0 && Number.isFinite(Number(lotsize));
+  const tradesCount = Math.floor(Number(trades));
+  const tradesOk = Number.isFinite(tradesCount) && tradesCount >= 1 && tradesCount <= 20;
+  const canUpload = lotOk && tradesOk;
 
   useEffect(() => {
     if (previewUrl) return;
@@ -794,12 +954,165 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
     };
   }, [previewUrl]);
 
-  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+  function persistHistory(rows: ScanHistoryRow[]) {
+    setHistory(rows);
+    try {
+      const key = `lumoedge.scan.history.${johannesburgDayKey()}`;
+      window.localStorage.setItem(key, JSON.stringify(rows.slice(0, 40)));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function runScan(file: File) {
+    setScanning(true);
+    setDetection(null);
+    setExecuteNote(null);
+    autoFiredRef.current = null;
+    // Brief radar dwell so the UI reads as a scan
+    await new Promise((resolve) => window.setTimeout(resolve, 1400));
+    const result = await detectChartSignal(file, eaSymbols);
+    setDetection(result);
+    setScanning(false);
+    return result;
+  }
+
+  async function executeOrders(signal: ScanDetection) {
+    const broker = loadActiveBrokerLink();
+    const comment = tradeCommentForEa(eaName);
+    if (!broker?.token) {
+      const detail = "Connect a live MT5 broker first (metatrader).";
+      setFormError(detail);
+      persistHistory([
+        {
+          id: `scan_${Date.now()}`,
+          at: new Date().toISOString(),
+          symbol: signal.symbol,
+          direction: signal.direction,
+          lotsize,
+          trades: tradesCount,
+          executed: false,
+          detail: `${detail} · ${comment}`,
+        },
+        ...history,
+      ]);
+      return false;
+    }
+    setExecuting(true);
+    setFormError(null);
+    setExecuteNote(null);
+    let opened = 0;
+    let lastError: string | null = null;
+    try {
+      for (let i = 0; i < tradesCount; i += 1) {
+        const response = await fetch("/api/brokers/order", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          cache: "no-store",
+          body: JSON.stringify({
+            token: broker.token,
+            symbol: signal.symbol,
+            direction: signal.direction,
+            volume: Number(lotsize),
+            comment,
+          }),
+        });
+        const payload = (await response.json()) as {
+          ok?: boolean;
+          error?: string;
+        };
+        if (!response.ok || !payload.ok) {
+          lastError = payload.error || "OrderSend failed";
+          break;
+        }
+        opened += 1;
+      }
+      const detail =
+        opened > 0
+          ? `OrderSend ${opened}/${tradesCount} · ${comment}`
+          : `${lastError || "OrderSend failed"} · ${comment}`;
+      setExecuteNote(
+        opened > 0
+          ? `Sent ${opened} ${signal.direction.toUpperCase()} ${signal.symbol} @ ${lotsize} lots · ${comment}`
+          : detail.replace(/\bfake-token-[^\s)]+/gi, "token").replace(/\bid\s*=\s*[^\s)]+/gi, "id=…"),
+      );
+      if (opened === 0 && lastError) {
+        setFormError(
+          lastError.replace(/\bfake-token-[^\s)]+/gi, "token").replace(/\bid\s*=\s*[^\s)]+/gi, "id=…"),
+        );
+      }
+      persistHistory([
+        {
+          id: `scan_${Date.now()}`,
+          at: new Date().toISOString(),
+          symbol: signal.symbol,
+          direction: signal.direction,
+          lotsize,
+          trades: tradesCount,
+          executed: opened > 0,
+          detail,
+        },
+        ...history,
+      ]);
+      return opened > 0;
+    } catch {
+      const detail = `Could not reach MT5 bridge for OrderSend. · ${comment}`;
+      setFormError("Could not reach MT5 bridge for OrderSend.");
+      persistHistory([
+        {
+          id: `scan_${Date.now()}`,
+          at: new Date().toISOString(),
+          symbol: signal.symbol,
+          direction: signal.direction,
+          lotsize,
+          trades: tradesCount,
+          executed: false,
+          detail,
+        },
+        ...history,
+      ]);
+      return false;
+    } finally {
+      setExecuting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!detection || scanning || !autoOpenTrades || executing) return;
+    const stamp = `${detection.symbol}:${detection.direction}:${fileName ?? ""}`;
+    if (autoFiredRef.current === stamp) return;
+    autoFiredRef.current = stamp;
+    void executeOrders(detection);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per detection
+  }, [detection, scanning, autoOpenTrades]);
+
+  function guardUpload(): boolean {
+    if (!lotOk) {
+      setFormError("Enter lot size before uploading a chart.");
+      return false;
+    }
+    if (!tradesOk) {
+      setFormError("Enter number of trades (1–20) before uploading.");
+      return false;
+    }
+    setFormError(null);
+    return true;
+  }
+
+  async function onFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    if (!guardUpload()) {
+      event.target.value = "";
+      return;
+    }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(URL.createObjectURL(file));
     setFileName(file.name);
+    await runScan(file);
   }
 
   function clearPreview() {
@@ -807,15 +1120,24 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
     setRadarReady(false);
     setPreviewUrl(null);
     setFileName(null);
+    setDetection(null);
+    setScanning(false);
+    setExecuteNote(null);
+    setFormError(null);
+    autoFiredRef.current = null;
     if (uploadRef.current) uploadRef.current.value = "";
     if (cameraRef.current) cameraRef.current.value = "";
   }
 
-  const statusLabel = previewUrl
+  const statusLabel = scanning
     ? "Scanning"
-    : radarReady
-      ? "Ready"
-      : "Initialising";
+    : detection
+      ? "Signal ready"
+      : previewUrl
+        ? "Scanning"
+        : radarReady
+          ? "Ready"
+          : "Initialising";
 
   return (
     <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
@@ -845,7 +1167,7 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
           >
             <path d="M13 2 4 14h6l-1 8 11-14h-7l1-6Z" />
           </svg>
-          12
+          {history.length || 12}
         </span>
       </header>
 
@@ -865,10 +1187,43 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
         <p className="mt-1 text-center text-xs text-fog">
           {previewUrl
             ? fileName
-              ? `Preview on-device · ${fileName}`
-              : "Chart locked in radar · on-device only"
-            : "Upload an MT5 chart — it appears inside the radar"}
+              ? `Chart locked · ${fileName}`
+              : "Chart locked in radar"
+            : "Set lot size + trades, then upload an MT5 chart"}
         </p>
+
+        <div className="mt-5 grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              Lot size
+            </span>
+            <input
+              inputMode="decimal"
+              value={lotsize}
+              onChange={(event) => {
+                setLotsize(event.target.value);
+                setFormError(null);
+              }}
+              placeholder="0.01"
+              className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              Trades
+            </span>
+            <input
+              inputMode="numeric"
+              value={trades}
+              onChange={(event) => {
+                setTrades(event.target.value);
+                setFormError(null);
+              }}
+              placeholder="1"
+              className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+            />
+          </label>
+        </div>
 
         <input
           ref={uploadRef}
@@ -888,10 +1243,15 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
           onChange={onFileChange}
         />
 
-        <div className="mt-6 grid grid-cols-2 gap-3">
-          <label
-            htmlFor={uploadId}
-            className="cursor-pointer rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 transition-colors hover:bg-white/[0.02]"
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            disabled={!canUpload || scanning || executing}
+            onClick={() => {
+              if (!guardUpload()) return;
+              uploadRef.current?.click();
+            }}
+            className="rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-45"
           >
             <svg
               viewBox="0 0 24 24"
@@ -917,10 +1277,15 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
               Upload
             </span>
             <span className="mt-0.5 block text-xs text-fog">MT5 screenshot</span>
-          </label>
-          <label
-            htmlFor={cameraId}
-            className="cursor-pointer rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 transition-colors hover:bg-white/[0.02]"
+          </button>
+          <button
+            type="button"
+            disabled={!canUpload || scanning || executing}
+            onClick={() => {
+              if (!guardUpload()) return;
+              cameraRef.current?.click();
+            }}
+            className="rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-4 text-left transition-colors hover:bg-white/[0.02] disabled:opacity-45"
           >
             <svg
               viewBox="0 0 24 24"
@@ -945,7 +1310,7 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
               Camera
             </span>
             <span className="mt-0.5 block text-xs text-fog">Snap the screen</span>
-          </label>
+          </button>
         </div>
 
         <div className="mt-3 flex items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_oklab,var(--cta-from)_55%,transparent)] bg-ink-elevated px-4 py-3.5">
@@ -953,8 +1318,8 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
             <p className="text-sm font-bold text-ivory">Auto Open Trades</p>
             <p className="mt-0.5 text-xs text-fog">
               {autoOpenTrades
-                ? "ON — opens on Buy/Sell signal (OrderSend)"
-                : "OFF — signals only, no auto OrderSend"}
+                ? "ON — OrderSend after signal"
+                : "OFF — review signal, then Execute"}
             </p>
           </div>
           <button
@@ -977,6 +1342,60 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
           </button>
         </div>
 
+        {detection && !scanning ? (
+          <div className="mt-3 border border-line bg-ink-elevated px-4 py-4">
+            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
+              Detected signal
+            </p>
+            <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="font-mono text-xl font-semibold text-ivory">
+                  {detection.symbol}
+                </p>
+                <p
+                  className={`mt-1 text-sm font-bold tracking-[0.14em] uppercase ${
+                    detection.direction === "buy" ? "text-edge" : "text-signal"
+                  }`}
+                >
+                  {detection.direction}
+                </p>
+              </div>
+              <p className="text-xs text-fog">
+                {lotsize} lots · {tradesCount} trade
+                {tradesCount === 1 ? "" : "s"}
+                <br />
+                comment {tradeCommentForEa(eaName)}
+              </p>
+            </div>
+            {!autoOpenTrades ? (
+              <button
+                type="button"
+                disabled={executing}
+                onClick={() => void executeOrders(detection)}
+                className="console-cta mt-4 w-full rounded-full px-5 py-3 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+              >
+                {executing ? "Sending…" : "Execute OrderSend"}
+              </button>
+            ) : null}
+            {executeNote ? (
+              <p
+                className={`mt-3 text-xs ${
+                  /sent \d+/i.test(executeNote) ? "text-edge" : "text-signal"
+                }`}
+              >
+                {executeNote}
+              </p>
+            ) : null}
+            {executing && autoOpenTrades ? (
+              <p className="mt-3 text-xs text-fog">Sending OrderSend…</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {formError && !executeNote ? (
+          <p className="mt-3 text-sm text-signal">{formError}</p>
+        ) : null}
+
         {previewUrl ? (
           <div className="mt-3 flex flex-wrap gap-3">
             <button
@@ -993,9 +1412,25 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
           <p className="text-[0.65rem] font-semibold tracking-[0.2em] text-fog uppercase">
             History
           </p>
-          <p className="mt-2 text-sm text-fog">
-            No scans yet today · clears at 00:00 Africa/Johannesburg
-          </p>
+          {history.length === 0 ? (
+            <p className="mt-2 text-sm text-fog">
+              No scans yet today · clears at 00:00 Africa/Johannesburg
+            </p>
+          ) : (
+            <ul className="mt-2 divide-y divide-line border-y border-line">
+              {history.slice(0, 8).map((row) => (
+                <li key={row.id} className="py-3">
+                  <p className="font-mono text-sm text-ivory">
+                    {row.symbol} · {row.direction.toUpperCase()}
+                  </p>
+                  <p className="mt-1 text-xs text-fog">
+                    {row.lotsize} lots × {row.trades} ·{" "}
+                    {row.executed ? "sent" : "not sent"} · {row.detail}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </div>
     </div>
@@ -2429,7 +2864,11 @@ export function RobotConsole() {
     view === "symbols" ? (
       <SymbolsPanel onBack={() => setView("home")} />
     ) : view === "scan" ? (
-      <ScanPanel onBack={() => setView("home")} />
+      <ScanPanel
+        onBack={() => setView("home")}
+        eaName={activeEa?.name ?? null}
+        eaSymbols={activeEa?.symbols ?? []}
+      />
     ) : view === "metatrader" ? (
       <MetatraderPanel
         onHome={() => setView("home")}

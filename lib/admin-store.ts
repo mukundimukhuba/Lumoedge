@@ -473,6 +473,7 @@ export function loadActiveBrokerLink(): ActiveBrokerLink | null {
       domain,
       logoUrl:
         parsed.logoUrl || brokerLogoUrl(parsed.companyName, domain),
+      token: typeof parsed.token === "string" ? parsed.token : null,
     };
   } catch {
     return null;
