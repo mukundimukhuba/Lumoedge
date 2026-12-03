@@ -1748,14 +1748,12 @@ function SettingsPanel({
   onHome,
   onMetatrader,
   onOpenScanner,
-  onSettingsTap,
   themeId,
   onThemeChange,
 }: {
   onHome: () => void;
   onMetatrader: () => void;
   onOpenScanner: () => void;
-  onSettingsTap: () => void;
   themeId: AppThemeId;
   onThemeChange: (id: AppThemeId) => void;
 }) {
@@ -1909,7 +1907,7 @@ function SettingsPanel({
             active="settings"
             onHome={onHome}
             onMetatrader={onMetatrader}
-            onSettings={onSettingsTap}
+            onSettings={() => undefined}
           />
         </div>
       </div>
@@ -2176,13 +2174,13 @@ export function RobotConsole() {
     trade: TradePush;
     eaName: string;
   } | null>(null);
-  const settingsTapRef = useRef<{ count: number; timer: number | null }>({
+  const logoTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
     timer: null,
   });
 
-  function onSettingsNavTap() {
-    const tap = settingsTapRef.current;
+  function onBrandLogoTripleTap() {
+    const tap = logoTapRef.current;
     tap.count += 1;
     if (tap.timer) window.clearTimeout(tap.timer);
     if (tap.count >= 3) {
@@ -2190,9 +2188,6 @@ export function RobotConsole() {
       tap.timer = null;
       router.push("/admin");
       return;
-    }
-    if (tap.count === 1) {
-      setView("settings");
     }
     tap.timer = window.setTimeout(() => {
       tap.count = 0;
@@ -2301,7 +2296,7 @@ export function RobotConsole() {
     ) : view === "metatrader" ? (
       <MetatraderPanel
         onHome={() => setView("home")}
-        onSettings={onSettingsNavTap}
+        onSettings={() => setView("settings")}
         onBrokerConnected={setTrackedBroker}
       />
     ) : view === "settings" ? (
@@ -2309,7 +2304,6 @@ export function RobotConsole() {
         onHome={() => setView("home")}
         onMetatrader={() => setView("metatrader")}
         onOpenScanner={() => setView("scan")}
-        onSettingsTap={onSettingsNavTap}
         themeId={themeId}
         onThemeChange={setThemeId}
       />
@@ -2343,9 +2337,14 @@ export function RobotConsole() {
         <main className="relative z-10 flex flex-1 flex-col justify-end">
           <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
             <div className="flex flex-col items-center text-center">
-              <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
+              <button
+                type="button"
+                onClick={onBrandLogoTripleTap}
+                className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase"
+                aria-label="Lumoedge"
+              >
                 Lumoedge
-              </p>
+              </button>
               <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
                 powered by lumoedge.
               </p>
@@ -2423,7 +2422,7 @@ export function RobotConsole() {
               active="home"
               onHome={() => setView("home")}
               onMetatrader={() => setView("metatrader")}
-              onSettings={onSettingsNavTap}
+              onSettings={() => setView("settings")}
             />
           </section>
         </main>

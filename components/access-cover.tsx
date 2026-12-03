@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   findActiveKeyByCode,
   findActiveKeysForEmail,
@@ -31,6 +31,26 @@ export function AccessCover() {
   const [activatedCode, setActivatedCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const logoTapRef = useRef<{ count: number; timer: number | null }>({
+    count: 0,
+    timer: null,
+  });
+
+  function onLogoTripleTap() {
+    const tap = logoTapRef.current;
+    tap.count += 1;
+    if (tap.timer) window.clearTimeout(tap.timer);
+    if (tap.count >= 3) {
+      tap.count = 0;
+      tap.timer = null;
+      router.push("/admin");
+      return;
+    }
+    tap.timer = window.setTimeout(() => {
+      tap.count = 0;
+      tap.timer = null;
+    }, 700);
+  }
 
   function keysForEmail(emailValue: string) {
     return findActiveKeysForEmail(emailValue).map((key) => ({
@@ -184,6 +204,7 @@ export function AccessCover() {
             onNameChange={setName}
             onEmailChange={setEmail}
             onSubmit={onCoverSubmit}
+            onLogoTripleTap={onLogoTripleTap}
           />
         ) : null}
 
@@ -218,6 +239,7 @@ function CoverStep({
   onNameChange,
   onEmailChange,
   onSubmit,
+  onLogoTripleTap,
 }: {
   name: string;
   email: string;
@@ -225,20 +247,26 @@ function CoverStep({
   onNameChange: (value: string) => void;
   onEmailChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
+  onLogoTripleTap: () => void;
 }) {
   return (
     <div className="flex flex-1 flex-col">
       <div className="flex flex-col items-center pt-6 text-center sm:pt-10">
-        <div className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-white sm:h-40 sm:w-40">
+        <button
+          type="button"
+          onClick={onLogoTripleTap}
+          aria-label="Lumoedge logo"
+          className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-white sm:h-40 sm:w-40"
+        >
           <Image
             src="/media/lumoedge-logo-robot.png"
-            alt="Lumoedge"
+            alt=""
             fill
             priority
             sizes="160px"
             className="object-cover object-center"
           />
-        </div>
+        </button>
         <p className="mt-8 font-display text-[clamp(1.35rem,5.5vw,1.85rem)] leading-snug font-semibold tracking-tight text-ivory">
           get access to lumo edge today
           <br />
