@@ -1194,11 +1194,8 @@ function MetatraderPanel({
 
   function goBackStep() {
     if (connected) {
-      setConnected(null);
-      onBrokerConnected?.(null);
-      setSelectedServer(null);
-      setSelectedBroker(null);
-      resetCredentials();
+      // Back from Active link returns to broker search — keep the link unless Disconnect.
+      onHome();
       return;
     }
     if (selectedBroker) {
@@ -1211,12 +1208,16 @@ function MetatraderPanel({
     onHome();
   }
 
-  function connectServer() {
+  async function connectServer() {
     if (!selectedBroker || !selectedServer) return;
     const login = accountLogin.trim();
     const password = accountPassword;
     if (!login) {
       setFormError("Enter your trading account login.");
+      return;
+    }
+    if (!/^\d+$/.test(login)) {
+      setFormError("Trading login must be a number.");
       return;
     }
     if (!password.trim()) {
@@ -1225,15 +1226,44 @@ function MetatraderPanel({
     }
     setFormError(null);
     setConnecting(true);
-    window.setTimeout(() => {
+    try {
+      const serverRow = selectedBroker.servers.find(
+        (row) => row.name === selectedServer,
+      );
+      const response = await fetch("/api/brokers/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          user: login,
+          password,
+          server: selectedServer,
+          access: serverRow?.access ?? [],
+        }),
+      });
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        token?: string;
+        error?: string;
+        code?: string;
+      };
+      if (!response.ok || !payload.ok || !payload.token) {
+        setFormError(
+          payload.error ||
+            "Broker rejected this login. Check account, password, and server.",
+        );
+        return;
+      }
       const next: ActiveBrokerLink = {
         companyName: selectedBroker.companyName,
         server: selectedServer,
-        logoUrl: selectedBroker.logoUrl || brokerLogoUrl(selectedBroker.companyName, selectedBroker.domain),
+        logoUrl:
+          selectedBroker.logoUrl ||
+          brokerLogoUrl(selectedBroker.companyName, selectedBroker.domain),
         domain: selectedBroker.domain,
         login,
+        token: payload.token,
       };
-      setConnecting(false);
       setConnected(next);
       saveActiveBrokerLink(next);
       patchAdminState((current) => ({
@@ -1254,7 +1284,11 @@ function MetatraderPanel({
       }));
       onBrokerConnected?.(next);
       setAccountPassword("");
-    }, 700);
+    } catch {
+      setFormError("Could not reach the MT5 bridge. Try again.");
+    } finally {
+      setConnecting(false);
+    }
   }
 
   return (
@@ -1332,6 +1366,13 @@ function MetatraderPanel({
                 onClick={() => {
                   const login = connected.login;
                   const server = connected.server;
+                  const token = connected.token;
+                  if (token) {
+                    void fetch(
+                      `/api/brokers/disconnect?id=${encodeURIComponent(token)}`,
+                      { cache: "no-store" },
+                    ).catch(() => undefined);
+                  }
                   saveActiveBrokerLink(null);
                   patchAdminState((current) => ({
                     ...current,

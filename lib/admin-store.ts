@@ -57,6 +57,8 @@ export type ActiveBrokerLink = {
   logoUrl: string;
   domain: string | null;
   login: string;
+  /** Bridge session token from Connect/ConnectEx — never show in UI. */
+  token?: string | null;
 };
 
 export type TradePush = {
