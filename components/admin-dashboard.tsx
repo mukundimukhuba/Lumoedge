@@ -5,9 +5,10 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   EA_SYMBOL_OPTIONS,
   loadAdminState,
+  newCalendarEvent,
   newEa,
   newLicenseKey,
-  newSignal,
+  newTradePush,
   saveAdminState,
   type AdminState,
   type LicenseKey,
@@ -526,13 +527,38 @@ function LicenseKeysPanel({
   onRevoke,
 }: {
   state: AdminState;
-  onGenerate: (input: { eaId: string; mentorId: string | null }) => void;
+  onGenerate: (input: {
+    eaId: string;
+    holderName: string;
+    holderEmail: string;
+  }) => void;
   onRevoke: (id: string) => void;
 }) {
   const [eaId, setEaId] = useState(state.eas[0]?.id ?? "");
-  const [mentorId, setMentorId] = useState(state.mentors[0]?.id ?? "");
+  const [holderName, setHolderName] = useState("");
+  const [holderEmail, setHolderEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const selectedEaId =
     state.eas.some((ea) => ea.id === eaId) ? eaId : (state.eas[0]?.id ?? "");
+
+  function createKey() {
+    if (!selectedEaId) {
+      setError("Choose an EA.");
+      return;
+    }
+    if (!holderName.trim() || !holderEmail.trim()) {
+      setError("Name and email are required.");
+      return;
+    }
+    onGenerate({
+      eaId: selectedEaId,
+      holderName: holderName.trim(),
+      holderEmail: holderEmail.trim(),
+    });
+    setHolderName("");
+    setHolderEmail("");
+    setError(null);
+  }
 
   return (
     <div>
@@ -540,18 +566,41 @@ function LicenseKeysPanel({
         License keys
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Keys generated under an EA — name and image stay synced from Manage EAs.
+        Create a key for a client under an EA — EA name/image stay synced.
       </p>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
         <label className="block">
           <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-            EA
+            Name
+          </span>
+          <input
+            value={holderName}
+            onChange={(event) => setHolderName(event.target.value)}
+            placeholder="Client name"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Email
+          </span>
+          <input
+            type="email"
+            value={holderEmail}
+            onChange={(event) => setHolderEmail(event.target.value)}
+            placeholder="client@email.com"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Choose EA
           </span>
           <select
             value={selectedEaId}
             onChange={(event) => setEaId(event.target.value)}
-            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm text-ivory outline-none"
           >
             {state.eas.map((ea) => (
               <option key={ea.id} value={ea.id}>
@@ -560,41 +609,20 @@ function LicenseKeysPanel({
             ))}
           </select>
         </label>
-        <label className="block">
-          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-            Mentor
-          </span>
-          <select
-            value={mentorId}
-            onChange={(event) => setMentorId(event.target.value)}
-            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none"
-          >
-            <option value="">Unassigned</option>
-            {state.mentors
-              .filter((mentor) => mentor.status === "approved")
-              .map((mentor) => (
-                <option key={mentor.id} value={mentor.id}>
-                  {mentor.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        {error ? <p className="text-xs text-signal">{error}</p> : null}
         <button
           type="button"
           disabled={!selectedEaId}
-          onClick={() =>
-            onGenerate({ eaId: selectedEaId, mentorId: mentorId || null })
-          }
-          className="console-cta self-end rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+          onClick={createKey}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
         >
-          Generate
+          Create license key
         </button>
       </div>
 
       <ul className="mt-6 divide-y divide-line border-y border-line">
         {state.licenseKeys.map((key) => {
           const ea = state.eas.find((item) => item.id === key.eaId);
-          const mentor = state.mentors.find((item) => item.id === key.mentorId);
           return (
             <li
               key={key.id}
@@ -616,8 +644,8 @@ function LicenseKeysPanel({
                 <div className="min-w-0">
                   <p className="font-mono text-sm text-ivory">{key.code}</p>
                   <p className="mt-1 text-xs text-fog">
-                    {ea?.name ?? "Missing EA"} ·{" "}
-                    {mentor?.name ?? "Unassigned mentor"} · {key.status}
+                    {ea?.name ?? "Missing EA"} · {key.holderName} ·{" "}
+                    {key.holderEmail} · {key.status}
                   </p>
                 </div>
               </div>
@@ -638,90 +666,160 @@ function LicenseKeysPanel({
   );
 }
 
-function SettingsPanel({
-  state,
-  onSave,
-}: {
-  state: AdminState;
-  onSave: (notice: string) => void;
-}) {
-  const [notice, setNotice] = useState(state.settings.consoleNotice);
+function SettingsPanel({ state }: { state: AdminState }) {
+  const connections = state.brokerConnections;
+  const byBroker = connections.reduce<Record<string, number>>((acc, row) => {
+    acc[row.companyName] = (acc[row.companyName] ?? 0) + 1;
+    return acc;
+  }, {});
+
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
         Settings
       </h1>
-      <p className="mt-2 text-sm text-fog">Admin console preferences stub.</p>
-      <label className="mt-5 block">
-        <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-          Console notice
-        </span>
-        <textarea
-          value={notice}
-          onChange={(event) => setNotice(event.target.value)}
-          rows={3}
-          className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => onSave(notice.trim())}
-        className="console-cta mt-4 rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-      >
-        Save settings
-      </button>
+      <p className="mt-2 text-sm text-fog">
+        Who is connected to brokers right now (from console Connect broker).
+      </p>
+      <p className="mt-4 text-sm font-semibold text-edge">
+        {connections.length} people connected
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {Object.entries(byBroker).map(([broker, count]) => (
+          <span
+            key={broker}
+            className="rounded-full border border-line px-3 py-1 text-xs text-mist"
+          >
+            {broker} · {count}
+          </span>
+        ))}
+      </div>
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {connections.length === 0 ? (
+          <li className="py-5 text-sm text-fog">No broker connections yet.</li>
+        ) : (
+          connections.map((row) => (
+            <li key={row.id} className="py-4">
+              <p className="font-semibold text-ivory">{row.companyName}</p>
+              <p className="mt-1 font-mono text-sm text-fog">{row.server}</p>
+              <p className="mt-1 text-xs text-fog">
+                Login {row.login} · connected{" "}
+                {new Date(row.connectedAt).toLocaleString("en-ZA")}
+              </p>
+            </li>
+          ))
+        )}
+      </ul>
     </div>
   );
 }
 
 function SelfHostingPanel({
   state,
-  onSave,
+  onSendTrade,
 }: {
   state: AdminState;
-  onSave: (input: { selfHostUrl: string; selfHostNotes: string }) => void;
+  onSendTrade: (input: {
+    eaId: string;
+    symbol: string;
+    lotSize: string;
+  }) => void;
 }) {
-  const [url, setUrl] = useState(state.settings.selfHostUrl);
-  const [notes, setNotes] = useState(state.settings.selfHostNotes);
+  const [eaId, setEaId] = useState(state.eas[0]?.id ?? "");
+  const [symbol, setSymbol] = useState("XAUUSD");
+  const [lotSize, setLotSize] = useState("0.01");
+  const [sentNote, setSentNote] = useState<string | null>(null);
+  const selectedEaId =
+    state.eas.some((ea) => ea.id === eaId) ? eaId : (state.eas[0]?.id ?? "");
+
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
         Self hosting
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Bridge / self-host configuration stub for later wiring.
+        Send a trade to clients under a chosen EA — they get a popup on console.
       </p>
-      <label className="mt-5 block">
-        <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-          Host URL
-        </span>
-        <input
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          placeholder="https://…"
-          className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-        />
-      </label>
-      <label className="mt-4 block">
-        <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-          Notes
-        </span>
-        <textarea
-          value={notes}
-          onChange={(event) => setNotes(event.target.value)}
-          rows={4}
-          className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() =>
-          onSave({ selfHostUrl: url.trim(), selfHostNotes: notes.trim() })
-        }
-        className="console-cta mt-4 rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-      >
-        Save self hosting
-      </button>
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Symbol
+          </span>
+          <input
+            value={symbol}
+            onChange={(event) => setSymbol(event.target.value.toUpperCase())}
+            placeholder="XAUUSD"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Lot size
+          </span>
+          <input
+            value={lotSize}
+            onChange={(event) => setLotSize(event.target.value)}
+            placeholder="0.01"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Choose EA
+          </span>
+          <select
+            value={selectedEaId}
+            onChange={(event) => setEaId(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm text-ivory outline-none"
+          >
+            {state.eas.map((ea) => (
+              <option key={ea.id} value={ea.id}>
+                {ea.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={!selectedEaId || !symbol.trim() || !lotSize.trim()}
+          onClick={() => {
+            onSendTrade({
+              eaId: selectedEaId,
+              symbol: symbol.trim().toUpperCase(),
+              lotSize: lotSize.trim(),
+            });
+            const ea = state.eas.find((item) => item.id === selectedEaId);
+            setSentNote(
+              `Trade sent to clients on ${ea?.name ?? "EA"} · ${symbol} ${lotSize}`,
+            );
+          }}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+        >
+          Send trade
+        </button>
+        {sentNote ? <p className="text-xs text-edge">{sentNote}</p> : null}
+      </div>
+      <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.tradePushes.length === 0 ? (
+          <li className="py-5 text-sm text-fog">No trades sent yet.</li>
+        ) : (
+          state.tradePushes.map((trade) => {
+            const ea = state.eas.find((item) => item.id === trade.eaId);
+            return (
+              <li key={trade.id} className="py-3 text-sm">
+                <p className="font-semibold text-ivory">
+                  {trade.symbol} · lot {trade.lotSize}
+                </p>
+                <p className="mt-1 text-xs text-fog">
+                  {ea?.name ?? "EA"} ·{" "}
+                  {new Date(trade.createdAt).toLocaleString("en-ZA")}
+                  {trade.dismissed ? " · dismissed" : " · pending on clients"}
+                </p>
+              </li>
+            );
+          })
+        )}
+      </ul>
     </div>
   );
 }
@@ -732,14 +830,19 @@ function AddSignalPanel({
 }: {
   state: AdminState;
   onAdd: (input: {
-    symbol: string;
-    direction: "buy" | "sell";
-    note: string;
+    title: string;
+    message: string;
+    eventAt: string;
   }) => void;
 }) {
-  const [symbol, setSymbol] = useState<string>(EA_SYMBOL_OPTIONS[0]);
-  const [direction, setDirection] = useState<"buy" | "sell">("buy");
-  const [note, setNote] = useState("");
+  const defaultWhen = () => {
+    const d = new Date(Date.now() + 60_000);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const [title, setTitle] = useState("NFP SIGNAL");
+  const [message, setMessage] = useState("XAUUSD BUY — watch the release.");
+  const [eventLocal, setEventLocal] = useState(defaultWhen);
 
   return (
     <div>
@@ -747,71 +850,72 @@ function AddSignalPanel({
         Add signal direction
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Stub signal board for admin preview.
+        Write an event signal — it lands on Calendar and flashes when due.
       </p>
-      <div className="mt-5 grid gap-3 sm:grid-cols-2">
+      <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
         <label className="block">
           <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-            Symbol
+            Title
           </span>
-          <select
-            value={symbol}
-            onChange={(event) => setSymbol(event.target.value)}
-            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none"
-          >
-            {EA_SYMBOL_OPTIONS.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
+          <input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="NFP SIGNAL / XAUUSD BUY"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
         </label>
         <label className="block">
           <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-            Direction
+            Message
           </span>
-          <select
-            value={direction}
-            onChange={(event) =>
-              setDirection(event.target.value as "buy" | "sell")
-            }
-            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-3 py-3 text-sm text-ivory outline-none"
-          >
-            <option value="buy">Buy</option>
-            <option value="sell">Sell</option>
-          </select>
+          <textarea
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            rows={3}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+            placeholder="Short message for clients"
+          />
         </label>
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Event time
+          </span>
+          <input
+            type="datetime-local"
+            value={eventLocal}
+            onChange={(event) => setEventLocal(event.target.value)}
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!title.trim() || !eventLocal}
+          onClick={() => {
+            onAdd({
+              title: title.trim(),
+              message: message.trim(),
+              eventAt: new Date(eventLocal).toISOString(),
+            });
+            setTitle("");
+            setMessage("");
+            setEventLocal(defaultWhen());
+          }}
+          className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+        >
+          Send to calendar
+        </button>
       </div>
-      <label className="mt-4 block">
-        <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-          Note
-        </span>
-        <input
-          value={note}
-          onChange={(event) => setNote(event.target.value)}
-          className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-          placeholder="Optional note"
-        />
-      </label>
-      <button
-        type="button"
-        onClick={() => {
-          onAdd({ symbol, direction, note: note.trim() });
-          setNote("");
-        }}
-        className="console-cta mt-4 rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-      >
-        Add signal
-      </button>
       <ul className="mt-6 divide-y divide-line border-y border-line">
-        {state.signals.map((signal) => (
-          <li key={signal.id} className="py-3">
-            <p className="font-semibold text-ivory">
-              {signal.symbol} · {signal.direction.toUpperCase()}
-            </p>
-            {signal.note ? (
-              <p className="mt-1 text-xs text-fog">{signal.note}</p>
+        {state.calendarEvents.map((event) => (
+          <li key={event.id} className="py-3">
+            <p className="font-semibold text-ivory">{event.title}</p>
+            {event.message ? (
+              <p className="mt-1 text-sm text-fog">{event.message}</p>
             ) : null}
+            <p className="mt-1 text-xs text-fog">
+              {new Date(event.eventAt).toLocaleString("en-ZA")}
+              {event.flashed ? " · flashed" : ""}
+            </p>
           </li>
         ))}
       </ul>
@@ -964,24 +1068,14 @@ export function AdminDashboard() {
               }
             />
           ) : null}
-          {nav === "settings" ? (
-            <SettingsPanel
-              state={state}
-              onSave={(consoleNotice) =>
-                update((current) => ({
-                  ...current,
-                  settings: { ...current.settings, consoleNotice },
-                }))
-              }
-            />
-          ) : null}
+          {nav === "settings" ? <SettingsPanel state={state} /> : null}
           {nav === "self-hosting" ? (
             <SelfHostingPanel
               state={state}
-              onSave={(input) =>
+              onSendTrade={(input) =>
                 update((current) => ({
                   ...current,
-                  settings: { ...current.settings, ...input },
+                  tradePushes: [newTradePush(input), ...current.tradePushes],
                 }))
               }
             />
@@ -992,7 +1086,10 @@ export function AdminDashboard() {
               onAdd={(input) =>
                 update((current) => ({
                   ...current,
-                  signals: [newSignal(input), ...current.signals],
+                  calendarEvents: [
+                    newCalendarEvent(input),
+                    ...current.calendarEvents,
+                  ],
                 }))
               }
             />

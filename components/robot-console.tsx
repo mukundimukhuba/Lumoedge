@@ -12,6 +12,14 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import {
+  ADMIN_STORAGE_KEY,
+  loadAdminState,
+  newBrokerConnection,
+  patchAdminState,
+  type CalendarEvent,
+  type TradePush,
+} from "@/lib/admin-store";
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
 type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
@@ -1008,12 +1016,15 @@ function MetatraderPanel({
 }: {
   onHome: () => void;
   onSettings: () => void;
-  onBrokerConnected?: (broker: {
-    companyName: string;
-    server: string;
-    logoUrl: string;
-    domain: string | null;
-  } | null) => void;
+  onBrokerConnected?: (
+    broker: {
+      companyName: string;
+      server: string;
+      logoUrl: string;
+      domain: string | null;
+      login: string;
+    } | null,
+  ) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LiveBrokerCompany[]>([]);
@@ -1195,12 +1206,21 @@ function MetatraderPanel({
       };
       setConnecting(false);
       setConnected(next);
-      onBrokerConnected?.({
-        companyName: next.companyName,
-        server: next.server,
-        logoUrl: next.logoUrl,
-        domain: next.domain,
-      });
+      patchAdminState((current) => ({
+        ...current,
+        brokerConnections: [
+          newBrokerConnection({
+            login: next.login,
+            companyName: next.companyName,
+            server: next.server,
+          }),
+          ...current.brokerConnections.filter(
+            (row) =>
+              !(row.login === next.login && row.server === next.server),
+          ),
+        ],
+      }));
+      onBrokerConnected?.(next);
       setAccountPassword("");
     }, 700);
   }
@@ -1278,6 +1298,15 @@ function MetatraderPanel({
               <button
                 type="button"
                 onClick={() => {
+                  const login = connected.login;
+                  const server = connected.server;
+                  patchAdminState((current) => ({
+                    ...current,
+                    brokerConnections: current.brokerConnections.filter(
+                      (row) =>
+                        !(row.login === login && row.server === server),
+                    ),
+                  }));
                   setConnected(null);
                   onBrokerConnected?.(null);
                   setSelectedServer(null);
@@ -1546,16 +1575,187 @@ function MetatraderPanel({
   );
 }
 
+function CalendarScreen({ onBack }: { onBack: () => void }) {
+  const [events, setEvents] = useState<CalendarEvent[]>([]);
+  const [flashingIds, setFlashingIds] = useState<string[]>([]);
+  const [nowMs, setNowMs] = useState(0);
+  const flashedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    function readEvents() {
+      const state = loadAdminState();
+      return [...state.calendarEvents].sort(
+        (a, b) =>
+          new Date(a.eventAt).getTime() - new Date(b.eventAt).getTime(),
+      );
+    }
+
+    const boot = window.setTimeout(() => {
+      setEvents(readEvents());
+      setNowMs(Date.now());
+    }, 0);
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === ADMIN_STORAGE_KEY) setEvents(readEvents());
+    };
+    window.addEventListener("storage", onStorage);
+
+    const poll = window.setInterval(() => {
+      setEvents(readEvents());
+    }, 1500);
+
+    const clock = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setEvents((prev) => {
+        const due = prev.filter(
+          (event) =>
+            !event.flashed &&
+            !flashedRef.current.has(event.id) &&
+            new Date(event.eventAt).getTime() <= now,
+        );
+        if (due.length === 0) return prev;
+        const ids = due.map((event) => event.id);
+        ids.forEach((id) => flashedRef.current.add(id));
+        setFlashingIds(ids);
+        patchAdminState((current) => ({
+          ...current,
+          calendarEvents: current.calendarEvents.map((event) =>
+            ids.includes(event.id) ? { ...event, flashed: true } : event,
+          ),
+        }));
+        window.setTimeout(() => setFlashingIds([]), 1500);
+        return prev.map((event) =>
+          ids.includes(event.id) ? { ...event, flashed: true } : event,
+        );
+      });
+    }, 500);
+
+    return () => {
+      window.clearTimeout(boot);
+      window.removeEventListener("storage", onStorage);
+      window.clearInterval(poll);
+      window.clearInterval(clock);
+    };
+  }, []);
+
+  return (
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Back
+        </button>
+        <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
+          Calendar
+        </span>
+      </header>
+      <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+          Calendar
+        </h1>
+        <p className="mt-2 text-sm text-fog">
+          Event signals from admin — due items flash bright twice.
+        </p>
+        <div className="mt-6 divide-y divide-line border-y border-line">
+          {events.length === 0 ? (
+            <p className="py-5 text-sm text-fog">No calendar events yet.</p>
+          ) : (
+            events.map((event) => {
+              const due =
+                nowMs > 0 && new Date(event.eventAt).getTime() <= nowMs;
+              return (
+                <div
+                  key={event.id}
+                  className={`flex items-start justify-between gap-3 px-2 py-3.5 ${
+                    flashingIds.includes(event.id) ? "calendar-event-flash" : ""
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs text-fog">
+                      {new Date(event.eventAt).toLocaleString("en-ZA")}
+                    </p>
+                    <p className="mt-1 font-semibold text-ivory">{event.title}</p>
+                    {event.message ? (
+                      <p className="mt-1 text-sm text-fog">{event.message}</p>
+                    ) : null}
+                  </div>
+                  <span
+                    className={`shrink-0 text-[0.62rem] font-semibold tracking-[0.12em] uppercase ${
+                      due ? "text-signal" : "text-edge"
+                    }`}
+                  >
+                    {due ? (event.flashed ? "Fired" : "Due") : "Soon"}
+                  </span>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TradePushPopup({
+  trade,
+  eaName,
+  onDismiss,
+}: {
+  trade: TradePush;
+  eaName: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-5">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="trade-push-title"
+        className="w-full max-w-sm border border-line bg-ink-elevated px-5 py-6 shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
+      >
+        <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
+          Trade from admin
+        </p>
+        <h2
+          id="trade-push-title"
+          className="mt-2 font-display text-2xl font-semibold tracking-tight text-ivory"
+        >
+          {trade.symbol}
+        </h2>
+        <p className="mt-2 text-sm text-fog">
+          Lot {trade.lotSize} · {eaName}
+        </p>
+        <p className="mt-4 text-xs text-fog">
+          Preview popup for clients under this EA.
+        </p>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="console-cta mt-5 w-full rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+        >
+          Got it
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function SettingsPanel({
   onHome,
   onMetatrader,
   onOpenScanner,
+  onSettingsTap,
   themeId,
   onThemeChange,
 }: {
   onHome: () => void;
   onMetatrader: () => void;
   onOpenScanner: () => void;
+  onSettingsTap: () => void;
   themeId: AppThemeId;
   onThemeChange: (id: AppThemeId) => void;
 }) {
@@ -1624,45 +1824,7 @@ function SettingsPanel({
 
   if (screen === "calendar") {
     return (
-      <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
-        <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
-          <button
-            type="button"
-            onClick={() => setScreen("list")}
-            className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
-          >
-            Back
-          </button>
-          <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
-            Calendar
-          </span>
-        </header>
-        <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
-          <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
-            Calendar
-          </h1>
-          <p className="mt-2 text-sm text-fog">
-            Economic calendar stub — high-impact events will land here.
-          </p>
-          <div className="mt-6 divide-y divide-line border-y border-line">
-            {[
-              { when: "Today · 14:30", event: "US CPI m/m", impact: "High" },
-              { when: "Thu · 09:00", event: "ECB rate decision", impact: "High" },
-              { when: "Fri · 12:30", event: "NFP", impact: "High" },
-            ].map((row) => (
-              <div key={row.event} className="flex items-start justify-between gap-3 py-3.5">
-                <div>
-                  <p className="text-xs text-fog">{row.when}</p>
-                  <p className="mt-1 font-semibold text-ivory">{row.event}</p>
-                </div>
-                <span className="text-[0.62rem] font-semibold tracking-[0.12em] text-signal uppercase">
-                  {row.impact}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      <CalendarScreen onBack={() => setScreen("list")} />
     );
   }
 
@@ -1682,7 +1844,7 @@ function SettingsPanel({
     {
       id: "calendar",
       label: "Calendar",
-      hint: "Economic events stub",
+      hint: "Admin event signals",
       onClick: () => setScreen("calendar"),
     },
   ] as const;
@@ -1747,7 +1909,7 @@ function SettingsPanel({
             active="settings"
             onHome={onHome}
             onMetatrader={onMetatrader}
-            onSettings={() => undefined}
+            onSettings={onSettingsTap}
           />
         </div>
       </div>
@@ -2008,14 +2170,19 @@ export function RobotConsole() {
     server: string;
     logoUrl: string;
     domain: string | null;
+    login: string;
   } | null>(null);
-  const brandTapRef = useRef<{ count: number; timer: number | null }>({
+  const [pendingTrade, setPendingTrade] = useState<{
+    trade: TradePush;
+    eaName: string;
+  } | null>(null);
+  const settingsTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
     timer: null,
   });
 
-  function onBrandTripleTap() {
-    const tap = brandTapRef.current;
+  function onSettingsNavTap() {
+    const tap = settingsTapRef.current;
     tap.count += 1;
     if (tap.timer) window.clearTimeout(tap.timer);
     if (tap.count >= 3) {
@@ -2023,6 +2190,9 @@ export function RobotConsole() {
       tap.timer = null;
       router.push("/admin");
       return;
+    }
+    if (tap.count === 1) {
+      setView("settings");
     }
     tap.timer = window.setTimeout(() => {
       tap.count = 0;
@@ -2043,6 +2213,32 @@ export function RobotConsole() {
     root.style.setProperty("--cta-to", theme.ctaTo);
     root.style.setProperty("--signal", theme.signal);
   }, [themeId]);
+
+  useEffect(() => {
+    function syncTradePush() {
+      const state = loadAdminState();
+      const trade = state.tradePushes.find((item) => !item.dismissed);
+      if (!trade) {
+        setPendingTrade(null);
+        return;
+      }
+      const ea = state.eas.find((item) => item.id === trade.eaId);
+      setPendingTrade({
+        trade,
+        eaName: ea?.name ?? "EA",
+      });
+    }
+    syncTradePush();
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === ADMIN_STORAGE_KEY) syncTradePush();
+    };
+    window.addEventListener("storage", onStorage);
+    const poll = window.setInterval(syncTradePush, 1200);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.clearInterval(poll);
+    };
+  }, []);
 
   function flash(id: ActionId, message: string) {
     setPressed(id);
@@ -2105,7 +2301,7 @@ export function RobotConsole() {
     ) : view === "metatrader" ? (
       <MetatraderPanel
         onHome={() => setView("home")}
-        onSettings={() => setView("settings")}
+        onSettings={onSettingsNavTap}
         onBrokerConnected={setTrackedBroker}
       />
     ) : view === "settings" ? (
@@ -2113,6 +2309,7 @@ export function RobotConsole() {
         onHome={() => setView("home")}
         onMetatrader={() => setView("metatrader")}
         onOpenScanner={() => setView("scan")}
+        onSettingsTap={onSettingsNavTap}
         themeId={themeId}
         onThemeChange={setThemeId}
       />
@@ -2146,14 +2343,9 @@ export function RobotConsole() {
         <main className="relative z-10 flex flex-1 flex-col justify-end">
           <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
             <div className="flex flex-col items-center text-center">
-              <button
-                type="button"
-                onClick={onBrandTripleTap}
-                className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase"
-                aria-label="Lumoedge"
-              >
+              <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
                 Lumoedge
-              </button>
+              </p>
               <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
                 powered by lumoedge.
               </p>
@@ -2231,7 +2423,7 @@ export function RobotConsole() {
               active="home"
               onHome={() => setView("home")}
               onMetatrader={() => setView("metatrader")}
-              onSettings={() => setView("settings")}
+              onSettings={onSettingsNavTap}
             />
           </section>
         </main>
@@ -2270,6 +2462,25 @@ export function RobotConsole() {
             setStatus("Trades running — preview counters only.");
           }}
           onStopEa={stopEa}
+        />
+      ) : null}
+      {pendingTrade ? (
+        <TradePushPopup
+          trade={pendingTrade.trade}
+          eaName={pendingTrade.eaName}
+          onDismiss={() => {
+            const tradeId = pendingTrade.trade.id;
+            patchAdminState((current) => ({
+              ...current,
+              tradePushes: current.tradePushes.map((item) =>
+                item.id === tradeId ? { ...item, dismissed: true } : item,
+              ),
+            }));
+            setPendingTrade(null);
+            setStatus(
+              `Trade noted · ${pendingTrade.trade.symbol} lot ${pendingTrade.trade.lotSize}`,
+            );
+          }}
         />
       ) : null}
     </>

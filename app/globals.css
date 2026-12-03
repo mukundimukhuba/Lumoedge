@@ -221,6 +221,44 @@ body {
   animation: radar-sweep 3.2s linear infinite;
 }
 
+@keyframes calendar-flash-twice {
+  0%,
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+  12%,
+  28% {
+    background-color: rgba(255, 220, 120, 0.42);
+    box-shadow: 0 0 28px rgba(255, 214, 90, 0.55);
+    filter: brightness(1.55);
+  }
+  20%,
+  36% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+  48%,
+  64% {
+    background-color: rgba(255, 220, 120, 0.42);
+    box-shadow: 0 0 28px rgba(255, 214, 90, 0.55);
+    filter: brightness(1.55);
+  }
+  56%,
+  72% {
+    background-color: transparent;
+    box-shadow: none;
+    filter: brightness(1);
+  }
+}
+
+.calendar-event-flash {
+  animation: calendar-flash-twice 1.4s ease-in-out 1;
+  border-radius: 0.35rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
   .animate-rise-delay-1,
@@ -236,7 +274,8 @@ body {
   .console-hero-media,
   .console-cta-sheen,
   .console-ea-bubble,
-  .console-radar-sweep {
+  .console-radar-sweep,
+  .calendar-event-flash {
     animation: none;
   }
 }

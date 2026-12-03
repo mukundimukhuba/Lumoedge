@@ -29,16 +29,35 @@ export type LicenseKey = {
   code: string;
   eaId: string;
   mentorId: string | null;
+  holderName: string;
+  holderEmail: string;
   createdAt: string;
   status: "active" | "revoked";
 };
 
-export type SignalDirection = {
+export type BrokerConnection = {
   id: string;
+  login: string;
+  companyName: string;
+  server: string;
+  connectedAt: string;
+};
+
+export type TradePush = {
+  id: string;
+  eaId: string;
   symbol: string;
-  direction: "buy" | "sell";
-  note: string;
+  lotSize: string;
   createdAt: string;
+  dismissed: boolean;
+};
+
+export type CalendarEvent = {
+  id: string;
+  title: string;
+  message: string;
+  eventAt: string;
+  flashed: boolean;
 };
 
 export type AdminSettings = {
@@ -52,11 +71,13 @@ export type AdminState = {
   subscribers: Subscriber[];
   eas: ManagedEa[];
   licenseKeys: LicenseKey[];
-  signals: SignalDirection[];
+  brokerConnections: BrokerConnection[];
+  tradePushes: TradePush[];
+  calendarEvents: CalendarEvent[];
   settings: AdminSettings;
 };
 
-export const ADMIN_STORAGE_KEY = "lumoedge.admin.v1";
+export const ADMIN_STORAGE_KEY = "lumoedge.admin.v2";
 
 export const EA_SYMBOL_OPTIONS = [
   "XAUUSD",
@@ -124,6 +145,8 @@ export function seedAdminState(): AdminState {
     updatedAt: "2026-12-02T16:30:00.000Z",
   };
 
+  const soon = new Date(Date.now() + 90_000).toISOString();
+
   return {
     mentors: [mentorA, mentorB, mentorC, mentorD],
     subscribers: [
@@ -156,6 +179,8 @@ export function seedAdminState(): AdminState {
         code: "LE-PULS-9K2M-A1QX",
         eaId: eaPulse.id,
         mentorId: mentorA.id,
+        holderName: "Amara Sithole",
+        holderEmail: "amara@example.com",
         createdAt: "2026-11-21T10:00:00.000Z",
         status: "active",
       },
@@ -164,6 +189,8 @@ export function seedAdminState(): AdminState {
         code: "LE-PULS-4H7C-Z9TR",
         eaId: eaPulse.id,
         mentorId: mentorA.id,
+        holderName: "Sihle Nkosi",
+        holderEmail: "sihle@example.com",
         createdAt: "2026-11-25T11:20:00.000Z",
         status: "active",
       },
@@ -172,6 +199,8 @@ export function seedAdminState(): AdminState {
         code: "LE-VOLT-2M8P-QW3E",
         eaId: eaVolt.id,
         mentorId: mentorD.id,
+        holderName: "Jordan Pike",
+        holderEmail: "jordan@example.com",
         createdAt: "2026-11-30T08:05:00.000Z",
         status: "active",
       },
@@ -180,24 +209,62 @@ export function seedAdminState(): AdminState {
         code: "LE-PULS-7B1N-LK5S",
         eaId: eaPulse.id,
         mentorId: mentorD.id,
+        holderName: "Demo Client",
+        holderEmail: "demo@example.com",
         createdAt: "2026-12-02T13:40:00.000Z",
         status: "active",
       },
     ],
-    signals: [
+    brokerConnections: [
       {
-        id: "sig_1",
-        symbol: "XAUUSD",
-        direction: "buy",
-        note: "Stub signal for admin preview",
-        createdAt: "2026-12-02T07:00:00.000Z",
+        id: "bc_seed_1",
+        login: "5036292718",
+        companyName: "Razor Markets (Pty) Ltd",
+        server: "RazorMarkets-Live",
+        connectedAt: "2026-12-02T15:00:00.000Z",
+      },
+      {
+        id: "bc_seed_2",
+        login: "88442211",
+        companyName: "Exness (SC) Ltd",
+        server: "Exness-MT5Real5",
+        connectedAt: "2026-12-03T08:10:00.000Z",
+      },
+    ],
+    tradePushes: [],
+    calendarEvents: [
+      {
+        id: "cal_seed_1",
+        title: "NFP SIGNAL",
+        message: "Watch XAUUSD into the print.",
+        eventAt: soon,
+        flashed: false,
       },
     ],
     settings: {
       selfHostUrl: "",
-      selfHostNotes: "Self-host bridge URL stub — wire later.",
+      selfHostNotes: "",
       consoleNotice: "Preview admin · localStorage only",
     },
+  };
+}
+
+function normalizeState(raw: Partial<AdminState>): AdminState {
+  const seeded = seedAdminState();
+  const licenseKeys = (raw.licenseKeys ?? seeded.licenseKeys).map((key) => ({
+    ...key,
+    holderName: key.holderName || "Unknown",
+    holderEmail: key.holderEmail || "",
+    mentorId: key.mentorId ?? null,
+  }));
+  return {
+    ...seeded,
+    ...raw,
+    licenseKeys,
+    brokerConnections: raw.brokerConnections ?? seeded.brokerConnections,
+    tradePushes: raw.tradePushes ?? [],
+    calendarEvents: raw.calendarEvents ?? seeded.calendarEvents,
+    settings: { ...seeded.settings, ...(raw.settings ?? {}) },
   };
 }
 
@@ -210,7 +277,7 @@ export function loadAdminState(): AdminState {
       window.localStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(seeded));
       return seeded;
     }
-    return { ...seedAdminState(), ...(JSON.parse(raw) as AdminState) };
+    return normalizeState(JSON.parse(raw) as Partial<AdminState>);
   } catch {
     return seedAdminState();
   }
@@ -221,14 +288,12 @@ export function saveAdminState(state: AdminState) {
   window.localStorage.setItem(ADMIN_STORAGE_KEY, JSON.stringify(state));
 }
 
-export function newMentor(partial?: Partial<Mentor>): Mentor {
-  return {
-    id: id("mentor"),
-    name: partial?.name ?? "New mentor",
-    email: partial?.email ?? "mentor@example.com",
-    status: partial?.status ?? "pending",
-    registeredAt: new Date().toISOString(),
-  };
+export function patchAdminState(
+  mutator: (current: AdminState) => AdminState,
+): AdminState {
+  const next = mutator(loadAdminState());
+  saveAdminState(next);
+  return next;
 }
 
 export function newEa(partial?: Partial<ManagedEa>): ManagedEa {
@@ -243,28 +308,61 @@ export function newEa(partial?: Partial<ManagedEa>): ManagedEa {
 
 export function newLicenseKey(input: {
   eaId: string;
-  mentorId: string | null;
+  holderName: string;
+  holderEmail: string;
+  mentorId?: string | null;
 }): LicenseKey {
   return {
     id: id("key"),
     code: createLicenseCode(),
     eaId: input.eaId,
-    mentorId: input.mentorId,
+    mentorId: input.mentorId ?? null,
+    holderName: input.holderName,
+    holderEmail: input.holderEmail,
     createdAt: new Date().toISOString(),
     status: "active",
   };
 }
 
-export function newSignal(partial: {
-  symbol: string;
-  direction: "buy" | "sell";
-  note?: string;
-}): SignalDirection {
+export function newBrokerConnection(input: {
+  login: string;
+  companyName: string;
+  server: string;
+}): BrokerConnection {
   return {
-    id: id("sig"),
-    symbol: partial.symbol,
-    direction: partial.direction,
-    note: partial.note ?? "",
+    id: id("bc"),
+    login: input.login,
+    companyName: input.companyName,
+    server: input.server,
+    connectedAt: new Date().toISOString(),
+  };
+}
+
+export function newTradePush(input: {
+  eaId: string;
+  symbol: string;
+  lotSize: string;
+}): TradePush {
+  return {
+    id: id("trade"),
+    eaId: input.eaId,
+    symbol: input.symbol,
+    lotSize: input.lotSize,
     createdAt: new Date().toISOString(),
+    dismissed: false,
+  };
+}
+
+export function newCalendarEvent(input: {
+  title: string;
+  message: string;
+  eventAt: string;
+}): CalendarEvent {
+  return {
+    id: id("cal"),
+    title: input.title,
+    message: input.message,
+    eventAt: input.eventAt,
+    flashed: false,
   };
 }
