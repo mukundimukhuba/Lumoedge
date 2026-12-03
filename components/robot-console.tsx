@@ -8,10 +8,18 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type FormEvent,
 } from "react";
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
-type ConsoleView = "home" | "symbols" | "scan";
+type ConsoleView = "home" | "symbols" | "scan" | "metatrader";
+
+type AllowedSymbol = {
+  symbol: string;
+  name: string;
+  lotsize: string;
+  trades: string;
+};
 
 const ACTIONS: {
   id: Exclude<ActionId, "add">;
@@ -24,7 +32,7 @@ const ACTIONS: {
   { id: "remove", label: "REMOVE", hint: "Nothing to remove. Host a robot first." },
 ];
 
-const QUOTES: {
+const ALLOW_SYMBOLS: {
   symbol: string;
   name: string;
   bid: string;
@@ -81,8 +89,6 @@ const QUOTES: {
     up: true,
   },
 ];
-
-const PAGE_COUNT = 4;
 
 function IconStart({ className }: { className?: string }) {
   return (
@@ -156,7 +162,108 @@ const ICONS = {
   remove: IconRemove,
 } as const;
 
+function ConsoleBottomNav({
+  active,
+  onHome,
+  onMetatrader,
+}: {
+  active: "home" | "metatrader";
+  onHome: () => void;
+  onMetatrader: () => void;
+}) {
+  return (
+    <nav
+      className="mt-4 flex items-center justify-center gap-10 pb-[max(0.85rem,env(safe-area-inset-bottom))]"
+      aria-label="Console navigation"
+    >
+      <button
+        type="button"
+        onClick={onHome}
+        className={`text-[0.72rem] font-semibold tracking-[0.18em] uppercase transition-colors ${
+          active === "home" ? "text-ivory" : "text-fog hover:text-mist"
+        }`}
+      >
+        Home
+      </button>
+      <button
+        type="button"
+        onClick={onMetatrader}
+        className={`text-[0.72rem] font-semibold tracking-[0.14em] lowercase transition-colors ${
+          active === "metatrader" ? "text-ivory" : "text-fog hover:text-mist"
+        }`}
+      >
+        metatrader
+      </button>
+    </nav>
+  );
+}
+
 function SymbolsPanel({ onBack }: { onBack: () => void }) {
+  const [allowed, setAllowed] = useState<AllowedSymbol[]>([]);
+  const [selected, setSelected] = useState<(typeof ALLOW_SYMBOLS)[number] | null>(
+    null,
+  );
+  const [lotsize, setLotsize] = useState("0.01");
+  const [trades, setTrades] = useState("1");
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const allowList = ALLOW_SYMBOLS.filter(
+    (row) => !allowed.some((item) => item.symbol === row.symbol),
+  );
+
+  function selectSymbol(row: (typeof ALLOW_SYMBOLS)[number]) {
+    setSelected(row);
+    setLotsize("0.01");
+    setTrades("1");
+    setFormError(null);
+  }
+
+  function cancelDraft() {
+    setSelected(null);
+    setFormError(null);
+  }
+
+  function saveSymbol(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+
+    const lot = lotsize.trim();
+    const tradeCount = trades.trim();
+    const lotValue = Number(lot);
+    const tradesValue = Number(tradeCount);
+
+    if (!lot || Number.isNaN(lotValue) || lotValue <= 0) {
+      setFormError("Enter a valid lot size greater than 0.");
+      return;
+    }
+    if (
+      !tradeCount ||
+      Number.isNaN(tradesValue) ||
+      !Number.isInteger(tradesValue) ||
+      tradesValue < 1
+    ) {
+      setFormError("Enter how many trades as a whole number ≥ 1.");
+      return;
+    }
+
+    setAllowed((prev) => [
+      ...prev.filter((item) => item.symbol !== selected.symbol),
+      {
+        symbol: selected.symbol,
+        name: selected.name,
+        lotsize: lot,
+        trades: String(tradesValue),
+      },
+    ]);
+    setSelected(null);
+    setFormError(null);
+  }
+
+  function removeAllowed(symbol: string) {
+    setAllowed((prev) => prev.filter((item) => item.symbol !== symbol));
+    if (selected?.symbol === symbol) cancelDraft();
+  }
+
   return (
     <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/95 text-ivory backdrop-blur-md">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
@@ -171,42 +278,175 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
           Symbols
         </span>
       </header>
+
       <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
         <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
           Quotes
         </h1>
         <p className="mt-2 text-sm text-fog">
-          Stub watchlist — live feeds wire later. No account secrets here.
+          Pick a symbol to allow, set lot size and trades, then save. Nothing is
+          persisted yet.
         </p>
-        <ul className="mt-6 divide-y divide-line border-y border-line">
-          {QUOTES.map((row) => (
-            <li
-              key={row.symbol}
-              className="flex items-center justify-between gap-4 py-4"
+
+        <section className="mt-7" aria-labelledby="allow-symbol-heading">
+          <h2
+            id="allow-symbol-heading"
+            className="text-[0.7rem] font-semibold tracking-[0.22em] text-mist uppercase"
+          >
+            Allow symbol
+          </h2>
+          <ul className="mt-3 divide-y divide-line border-y border-line">
+            {allowList.length === 0 ? (
+              <li className="py-5 text-sm text-fog">
+                Every listed symbol is already allowed.
+              </li>
+            ) : (
+              allowList.map((row) => {
+                const isDraft = selected?.symbol === row.symbol;
+                return (
+                  <li key={row.symbol}>
+                    <button
+                      type="button"
+                      onClick={() => selectSymbol(row)}
+                      className={`flex w-full items-center justify-between gap-4 py-4 text-left transition-colors ${
+                        isDraft ? "bg-white/[0.03]" : "hover:bg-white/[0.02]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="font-semibold tracking-[0.08em] text-ivory">
+                          {row.symbol}
+                        </p>
+                        <p className="mt-0.5 text-xs text-fog">{row.name}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-sm tabular-nums text-mist">
+                          {row.bid}
+                          <span className="text-fog"> / </span>
+                          {row.ask}
+                        </p>
+                        <p
+                          className={`mt-0.5 text-xs font-medium tabular-nums ${
+                            row.up ? "text-edge" : "text-signal"
+                          }`}
+                        >
+                          {row.change}
+                        </p>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })
+            )}
+          </ul>
+        </section>
+
+        {selected ? (
+          <form
+            onSubmit={saveSymbol}
+            className="mt-6 border border-line bg-ink-elevated/60 px-4 py-5"
+            aria-labelledby="configure-symbol-heading"
+          >
+            <h3
+              id="configure-symbol-heading"
+              className="text-sm font-semibold tracking-[0.08em] text-ivory"
             >
-              <div className="min-w-0">
-                <p className="font-semibold tracking-[0.08em] text-ivory">
-                  {row.symbol}
-                </p>
-                <p className="mt-0.5 text-xs text-fog">{row.name}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-sm tabular-nums text-mist">
-                  {row.bid}
-                  <span className="text-fog"> / </span>
-                  {row.ask}
-                </p>
-                <p
-                  className={`mt-0.5 text-xs font-medium tabular-nums ${
-                    row.up ? "text-edge" : "text-signal"
-                  }`}
+              Configure {selected.symbol}
+            </h3>
+            <p className="mt-1 text-xs text-fog">
+              Choosing a symbol does not save it. Enter lot size and trades,
+              then Save.
+            </p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <label className="block text-xs tracking-[0.12em] text-fog uppercase">
+                Lot size
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0.01"
+                  value={lotsize}
+                  onChange={(event) => setLotsize(event.target.value)}
+                  className="mt-2 w-full border border-line bg-ink px-3 py-2.5 text-sm normal-case tracking-normal text-ivory outline-none focus:border-signal/50"
+                />
+              </label>
+              <label className="block text-xs tracking-[0.12em] text-fog uppercase">
+                Trades
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  step="1"
+                  min="1"
+                  value={trades}
+                  onChange={(event) => setTrades(event.target.value)}
+                  className="mt-2 w-full border border-line bg-ink px-3 py-2.5 text-sm normal-case tracking-normal text-ivory outline-none focus:border-signal/50"
+                />
+              </label>
+            </div>
+            {formError ? (
+              <p className="mt-3 text-xs text-signal" role="alert">
+                {formError}
+              </p>
+            ) : null}
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button
+                type="submit"
+                className="console-cta inline-flex items-center justify-center px-5 py-2.5 text-xs font-semibold tracking-[0.16em] text-ivory uppercase"
+              >
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={cancelDraft}
+                className="inline-flex items-center justify-center border border-line px-5 py-2.5 text-xs font-semibold tracking-[0.16em] text-mist uppercase transition-colors hover:text-ivory"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : null}
+
+        <section className="mt-8" aria-labelledby="allowed-symbol-heading">
+          <h2
+            id="allowed-symbol-heading"
+            className="text-[0.7rem] font-semibold tracking-[0.22em] text-mist uppercase"
+          >
+            Allowed symbol
+          </h2>
+          {allowed.length === 0 ? (
+            <p className="mt-3 border border-dashed border-line px-4 py-5 text-sm text-fog">
+              No allowed symbols yet. Select one above, set lot size and trades,
+              then Save.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-line border-y border-line">
+              {allowed.map((item) => (
+                <li
+                  key={item.symbol}
+                  className="flex items-start justify-between gap-4 py-4"
                 >
-                  {row.change}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
+                  <div className="min-w-0">
+                    <p className="font-semibold tracking-[0.08em] text-ivory">
+                      {item.symbol}
+                    </p>
+                    <p className="mt-0.5 text-xs text-fog">{item.name}</p>
+                    <p className="mt-2 text-xs tabular-nums text-mist">
+                      Lot size {item.lotsize}
+                      <span className="text-fog"> · </span>
+                      Trades {item.trades}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeAllowed(item.symbol)}
+                    className="shrink-0 text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase transition-colors hover:text-signal"
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
     </div>
   );
@@ -320,9 +560,45 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
+function MetatraderPanel({ onHome }: { onHome: () => void }) {
+  return (
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+        <button
+          type="button"
+          onClick={onHome}
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Back
+        </button>
+        <span className="text-[0.65rem] font-medium tracking-[0.18em] text-mist lowercase">
+          metatrader
+        </span>
+      </header>
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-3 sm:px-8">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+          MetaTrader
+        </h1>
+        <p className="mt-2 text-sm text-fog">
+          Connection stub — host a robot key and link an MT5 terminal later.
+        </p>
+        <div className="mt-8 border border-dashed border-line px-4 py-8 text-sm text-fog">
+          No terminal linked yet.
+        </div>
+        <div className="mt-auto">
+          <ConsoleBottomNav
+            active="metatrader"
+            onHome={onHome}
+            onMetatrader={() => undefined}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function RobotConsole() {
   const [view, setView] = useState<ConsoleView>("home");
-  const [activePage, setActivePage] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [pressed, setPressed] = useState<ActionId | null>(null);
 
@@ -361,6 +637,10 @@ export function RobotConsole() {
 
   if (view === "scan") {
     return <ScanPanel onBack={() => setView("home")} />;
+  }
+
+  if (view === "metatrader") {
+    return <MetatraderPanel onHome={() => setView("home")} />;
   }
 
   return (
@@ -467,30 +747,11 @@ export function RobotConsole() {
             </p>
           </div>
 
-          <div
-            className="mt-3 flex items-center justify-center gap-2 pb-[max(0.85rem,env(safe-area-inset-bottom))]"
-            role="tablist"
-            aria-label="Console pages"
-          >
-            {Array.from({ length: PAGE_COUNT }, (_, index) => {
-              const active = index === activePage;
-              return (
-                <button
-                  key={index}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-label={`Page ${index + 1}`}
-                  onClick={() => setActivePage(index)}
-                  className={`h-1.5 rounded-full transition-[width,background-color,opacity] duration-300 ${
-                    active
-                      ? "w-5 bg-ivory"
-                      : "w-1.5 bg-ivory/30 hover:bg-ivory/55"
-                  }`}
-                />
-              );
-            })}
-          </div>
+          <ConsoleBottomNav
+            active="home"
+            onHome={() => setView("home")}
+            onMetatrader={() => setView("metatrader")}
+          />
         </section>
       </main>
     </div>
