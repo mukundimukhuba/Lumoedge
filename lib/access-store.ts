@@ -74,3 +74,10 @@ export function findActiveKeyByCode(code: string): LicenseKey | null {
 export function findEaById(eaId: string): ManagedEa | null {
   return loadAdminState().eas.find((ea) => ea.id === eaId) ?? null;
 }
+
+/** Activated EA for the current access session, if any. */
+export function loadActivatedEa(): ManagedEa | null {
+  const session = loadAccessSession();
+  if (!session.activatedAt || !session.eaId) return null;
+  return findEaById(session.eaId);
+}

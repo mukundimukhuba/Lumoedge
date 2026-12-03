@@ -12,13 +12,18 @@ import {
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { clearAccessSession } from "@/lib/access-store";
+import {
+  ACCESS_STORAGE_KEY,
+  clearAccessSession,
+  loadActivatedEa,
+} from "@/lib/access-store";
 import {
   ADMIN_STORAGE_KEY,
   loadAdminState,
   newBrokerConnection,
   patchAdminState,
   type CalendarEvent,
+  type ManagedEa,
   type TradePush,
 } from "@/lib/admin-store";
 
@@ -2028,6 +2033,8 @@ function EaControlBubble({
 function EaControlMenu({
   tradesRunning,
   logLines,
+  brandName,
+  logoUrl,
   onClose,
   onScript,
   onTradesRunning,
@@ -2035,6 +2042,8 @@ function EaControlMenu({
 }: {
   tradesRunning: number;
   logLines: string[];
+  brandName: string;
+  logoUrl?: string | null;
   onClose: () => void;
   onScript: () => void;
   onTradesRunning: () => void;
@@ -2094,13 +2103,22 @@ function EaControlMenu({
 
         <div className="flex flex-col items-center text-center">
           <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-white/20">
-            <Image
-              src="/media/robot-console-hero-v4.jpg"
-              alt=""
-              fill
-              sizes="64px"
-              className="object-cover object-[center_18%]"
-            />
+            {logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={logoUrl}
+                alt=""
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <Image
+                src="/media/robot-console-hero-v4.jpg"
+                alt=""
+                fill
+                sizes="64px"
+                className="object-cover object-[center_18%]"
+              />
+            )}
             <span
               aria-hidden
               className="absolute right-1 bottom-1 h-2.5 w-2.5 rounded-full border border-ink bg-edge"
@@ -2113,7 +2131,7 @@ function EaControlMenu({
             id="ea-control-heading"
             className="mt-2 font-display text-xl font-semibold tracking-[0.12em] text-ivory uppercase"
           >
-            Lumoedge
+            {brandName}
           </h2>
         </div>
 
@@ -2175,6 +2193,7 @@ export function RobotConsole() {
     trade: TradePush;
     eaName: string;
   } | null>(null);
+  const [hostedEa, setHostedEa] = useState<ManagedEa | null>(null);
   const logoTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
     timer: null,
@@ -2195,6 +2214,25 @@ export function RobotConsole() {
       tap.timer = null;
     }, 700);
   }
+
+  useEffect(() => {
+    const boot = window.setTimeout(() => {
+      setHostedEa(loadActivatedEa());
+    }, 0);
+    const onStorage = (event: StorageEvent) => {
+      if (
+        event.key === ACCESS_STORAGE_KEY ||
+        event.key === ADMIN_STORAGE_KEY
+      ) {
+        setHostedEa(loadActivatedEa());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.clearTimeout(boot);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (!status) return;
@@ -2269,10 +2307,16 @@ export function RobotConsole() {
     stopEa();
     setTrackedBroker(null);
     setPendingTrade(null);
+    setHostedEa(null);
     setStatus(null);
     clearAccessSession();
     router.push("/sign-in");
   }
+
+  const consoleTitle = hostedEa?.name ?? "Lumoedge";
+  const consoleHeroSrc =
+    hostedEa?.imageDataUrl || "/media/robot-console-hero-v4.jpg";
+  const consoleHeroIsData = Boolean(hostedEa?.imageDataUrl);
 
   function onAction(id: Exclude<ActionId, "add">) {
     if (id === "start") {
@@ -2321,14 +2365,23 @@ export function RobotConsole() {
     ) : (
       <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
         <div aria-hidden className="pointer-events-none absolute inset-0">
-          <Image
-            src="/media/robot-console-hero-v4.jpg"
-            alt=""
-            fill
-            priority
-            sizes="100vw"
-            className="console-hero-media object-cover object-[center_top]"
-          />
+          {consoleHeroIsData ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={consoleHeroSrc}
+              alt=""
+              className="console-hero-media absolute inset-0 h-full w-full object-cover object-[center_top]"
+            />
+          ) : (
+            <Image
+              src={consoleHeroSrc}
+              alt=""
+              fill
+              priority
+              sizes="100vw"
+              className="console-hero-media object-cover object-[center_top]"
+            />
+          )}
           <div className="absolute inset-0 bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]" />
           <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
         </div>
@@ -2351,10 +2404,10 @@ export function RobotConsole() {
               <button
                 type="button"
                 onClick={onBrandLogoTripleTap}
-                className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase"
-                aria-label="Lumoedge"
+                className="console-rise font-display text-[clamp(2.1rem,10vw,3.5rem)] leading-none font-semibold tracking-[0.06em] text-ivory uppercase"
+                aria-label={consoleTitle}
               >
-                Lumoedge
+                {consoleTitle}
               </button>
               <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
                 powered by lumoedge.
@@ -2446,18 +2499,22 @@ export function RobotConsole() {
       {eaRunning && !eaMenuOpen ? (
         <EaControlBubble
           onOpen={() => setEaMenuOpen(true)}
-          logoUrl={trackedBroker?.logoUrl}
+          logoUrl={hostedEa?.imageDataUrl || trackedBroker?.logoUrl}
         />
       ) : null}
       {eaMenuOpen ? (
         <EaControlMenu
           tradesRunning={tradesRunning}
           logLines={eaLog}
+          brandName={hostedEa?.name ?? "Lumoedge"}
+          logoUrl={hostedEa?.imageDataUrl || trackedBroker?.logoUrl}
           onClose={() => setEaMenuOpen(false)}
           onScript={() => {
             setEaLog([
               "Script attached (stub).",
-              "Host key pending — local preview only.",
+              hostedEa
+                ? `${hostedEa.name} ready — local preview only.`
+                : "Host key pending — local preview only.",
               "Ready for trade signals.",
             ]);
             setStatus("Script controls stubbed for this preview.");
