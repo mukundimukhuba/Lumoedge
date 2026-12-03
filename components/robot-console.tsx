@@ -367,7 +367,7 @@ export function RobotConsole() {
     <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
       <div aria-hidden className="pointer-events-none absolute inset-0">
         <Image
-          src="/media/robot-console-hero-v2.jpg"
+          src="/media/robot-console-hero-v3.jpg"
           alt=""
           fill
           priority
