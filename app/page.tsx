@@ -64,7 +64,7 @@ export default function HomePage() {
               href="/app"
               className="inline-flex items-center justify-center rounded-md border border-line px-6 py-3 text-sm font-medium text-mist transition-colors duration-200 hover:border-edge/40 hover:text-ivory"
             >
-              Open app shell
+              Enter console
             </Link>
           </div>
         </div>

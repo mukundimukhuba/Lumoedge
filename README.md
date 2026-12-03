@@ -37,7 +37,7 @@ Deploy secrets already expected by Actions: `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`,
 | `/` | Brand landing + CTA |
 | `/waitlist` | Waitlist capture (Supabase `waitlist` table) |
 | `/sign-in` | Auth stub |
-| `/app` | App shell stub |
+| `/app` | Robot console (first-screen host UI) |
 
 ## Notes
 
