@@ -25,7 +25,6 @@ jobs:
   sync-vercel-project:
     runs-on: ubuntu-latest
     # Reset project settings so Git-connected Vercel previews build Next.js.
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
 
@@ -39,12 +38,3 @@ jobs:
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TEAM_ID: ${{ secrets.VERCEL_TEAM_ID }}
         run: python3 scripts/vercel_sync_project.py
-
-      - name: Inspect latest failed deployment (best effort)
-        if: always()
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_TEAM_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-        run: |
-          npx --yes vercel@latest inspect dpl_Dk1R9GE6twLkU7moJh326naX2WZL --logs --token="$VERCEL_TOKEN" || true
