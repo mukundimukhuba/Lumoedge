@@ -20,13 +20,17 @@ import {
 } from "@/lib/access-store";
 import {
   ADMIN_STORAGE_KEY,
+  loadActiveBrokerLink,
   loadAdminState,
   newBrokerConnection,
   patchAdminState,
+  saveActiveBrokerLink,
+  type ActiveBrokerLink,
   type CalendarEvent,
   type ManagedEa,
   type TradePush,
 } from "@/lib/admin-store";
+import { brokerLogoUrl } from "@/lib/mt5-brokers";
 
 function subscribeAccessStore(onChange: () => void) {
   function onStorage(event: StorageEvent) {
@@ -1048,18 +1052,12 @@ function MetatraderPanel({
   onHome,
   onSettings,
   onBrokerConnected,
+  initialBroker,
 }: {
   onHome: () => void;
   onSettings: () => void;
-  onBrokerConnected?: (
-    broker: {
-      companyName: string;
-      server: string;
-      logoUrl: string;
-      domain: string | null;
-      login: string;
-    } | null,
-  ) => void;
+  onBrokerConnected?: (broker: ActiveBrokerLink | null) => void;
+  initialBroker?: ActiveBrokerLink | null;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<LiveBrokerCompany[]>([]);
@@ -1077,13 +1075,9 @@ function MetatraderPanel({
     Record<string, "checking" | "live" | "dead">
   >({});
   const [connecting, setConnecting] = useState(false);
-  const [connected, setConnected] = useState<{
-    companyName: string;
-    server: string;
-    logoUrl: string;
-    domain: string | null;
-    login: string;
-  } | null>(null);
+  const [connected, setConnected] = useState<ActiveBrokerLink | null>(
+    () => initialBroker ?? loadActiveBrokerLink(),
+  );
 
   useEffect(() => {
     const company = query.trim();
@@ -1232,15 +1226,16 @@ function MetatraderPanel({
     setFormError(null);
     setConnecting(true);
     window.setTimeout(() => {
-      const next = {
+      const next: ActiveBrokerLink = {
         companyName: selectedBroker.companyName,
         server: selectedServer,
-        logoUrl: selectedBroker.logoUrl,
+        logoUrl: selectedBroker.logoUrl || brokerLogoUrl(selectedBroker.companyName, selectedBroker.domain),
         domain: selectedBroker.domain,
         login,
       };
       setConnecting(false);
       setConnected(next);
+      saveActiveBrokerLink(next);
       patchAdminState((current) => ({
         ...current,
         brokerConnections: [
@@ -1248,6 +1243,8 @@ function MetatraderPanel({
             login: next.login,
             companyName: next.companyName,
             server: next.server,
+            logoUrl: next.logoUrl,
+            domain: next.domain,
           }),
           ...current.brokerConnections.filter(
             (row) =>
@@ -1335,6 +1332,7 @@ function MetatraderPanel({
                 onClick={() => {
                   const login = connected.login;
                   const server = connected.server;
+                  saveActiveBrokerLink(null);
                   patchAdminState((current) => ({
                     ...current,
                     brokerConnections: current.brokerConnections.filter(
@@ -2212,13 +2210,9 @@ export function RobotConsole() {
     "EA idle — press START on Home.",
   ]);
   const [themeId, setThemeId] = useState<AppThemeId>("signal");
-  const [trackedBroker, setTrackedBroker] = useState<{
-    companyName: string;
-    server: string;
-    logoUrl: string;
-    domain: string | null;
-    login: string;
-  } | null>(null);
+  const [trackedBroker, setTrackedBroker] = useState<ActiveBrokerLink | null>(
+    () => (typeof window === "undefined" ? null : loadActiveBrokerLink()),
+  );
   const [pendingTrade, setPendingTrade] = useState<{
     trade: TradePush;
     eaName: string;
@@ -2339,7 +2333,7 @@ export function RobotConsole() {
   function startOverToCover() {
     setPressed("remove");
     stopEa();
-    setTrackedBroker(null);
+    // Keep MT5/broker link (admin brokerConnections + trackedBroker) — only clear EA/access.
     setPendingTrade(null);
     setStatus(null);
     clearAccessSession();
@@ -2400,6 +2394,7 @@ export function RobotConsole() {
         onHome={() => setView("home")}
         onSettings={() => setView("settings")}
         onBrokerConnected={setTrackedBroker}
+        initialBroker={trackedBroker}
       />
     ) : view === "settings" ? (
       <SettingsPanel

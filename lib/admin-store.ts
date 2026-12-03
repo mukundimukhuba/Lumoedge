@@ -1,3 +1,5 @@
+import { brokerLogoUrl } from "@/lib/mt5-brokers";
+
 export type MentorStatus = "pending" | "approved" | "declined";
 
 export type Mentor = {
@@ -44,6 +46,17 @@ export type BrokerConnection = {
   companyName: string;
   server: string;
   connectedAt: string;
+  logoUrl?: string | null;
+  domain?: string | null;
+};
+
+/** Client-side active MT5 link (survives REMOVE / access clear). */
+export type ActiveBrokerLink = {
+  companyName: string;
+  server: string;
+  logoUrl: string;
+  domain: string | null;
+  login: string;
 };
 
 export type TradePush = {
@@ -81,6 +94,8 @@ export type AdminState = {
 };
 
 export const ADMIN_STORAGE_KEY = "lumoedge.admin.v2";
+/** Active MT5 link on the console client — survives REMOVE / access clear. */
+export const BROKER_LINK_STORAGE_KEY = "lumoedge.broker.v1";
 
 export const EA_SYMBOL_OPTIONS = [
   "XAUUSD",
@@ -426,6 +441,8 @@ export function newBrokerConnection(input: {
   login: string;
   companyName: string;
   server: string;
+  logoUrl?: string | null;
+  domain?: string | null;
 }): BrokerConnection {
   return {
     id: id("bc"),
@@ -433,7 +450,40 @@ export function newBrokerConnection(input: {
     companyName: input.companyName,
     server: input.server,
     connectedAt: new Date().toISOString(),
+    logoUrl: input.logoUrl ?? null,
+    domain: input.domain ?? null,
   };
+}
+
+/** Load the console's active MT5 link (not seeded admin demo rows). */
+export function loadActiveBrokerLink(): ActiveBrokerLink | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(BROKER_LINK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveBrokerLink>;
+    if (!parsed.login || !parsed.companyName || !parsed.server) return null;
+    const domain = parsed.domain ?? null;
+    return {
+      companyName: parsed.companyName,
+      server: parsed.server,
+      login: parsed.login,
+      domain,
+      logoUrl:
+        parsed.logoUrl || brokerLogoUrl(parsed.companyName, domain),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveBrokerLink(link: ActiveBrokerLink | null) {
+  if (typeof window === "undefined") return;
+  if (!link) {
+    window.localStorage.removeItem(BROKER_LINK_STORAGE_KEY);
+    return;
+  }
+  window.localStorage.setItem(BROKER_LINK_STORAGE_KEY, JSON.stringify(link));
 }
 
 export function newTradePush(input: {
