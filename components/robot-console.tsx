@@ -1131,7 +1131,7 @@ function MetatraderPanel({
       </header>
 
       <div className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-5 sm:px-8">
-        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+        <div className="min-h-0 flex-1 overflow-y-auto pb-8">
           <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-fog uppercase">
             Edges
           </p>
