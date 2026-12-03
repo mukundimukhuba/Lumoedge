@@ -2,19 +2,84 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
+type ConsoleView = "home" | "symbols" | "scan";
 
 const ACTIONS: {
   id: Exclude<ActionId, "add">;
   label: string;
-  hint: string;
+  hint?: string;
 }[] = [
   { id: "start", label: "START", hint: "Engine armed — awaiting host key." },
-  { id: "symbols", label: "SYMBOLS", hint: "Symbol board opens once a robot is hosted." },
-  { id: "scan", label: "SCAN", hint: "Scan stub ready — no network call yet." },
+  { id: "symbols", label: "SYMBOLS" },
+  { id: "scan", label: "SCAN" },
   { id: "remove", label: "REMOVE", hint: "Nothing to remove. Host a robot first." },
+];
+
+const QUOTES: {
+  symbol: string;
+  name: string;
+  bid: string;
+  ask: string;
+  change: string;
+  up: boolean;
+}[] = [
+  {
+    symbol: "XAUUSD",
+    name: "Gold / USD",
+    bid: "2,641.18",
+    ask: "2,641.42",
+    change: "+0.34%",
+    up: true,
+  },
+  {
+    symbol: "GBPUSD",
+    name: "Cable",
+    bid: "1.2714",
+    ask: "1.2716",
+    change: "-0.08%",
+    up: false,
+  },
+  {
+    symbol: "EURUSD",
+    name: "Euro / USD",
+    bid: "1.0842",
+    ask: "1.0843",
+    change: "+0.05%",
+    up: true,
+  },
+  {
+    symbol: "USDJPY",
+    name: "USD / Yen",
+    bid: "151.22",
+    ask: "151.24",
+    change: "+0.12%",
+    up: true,
+  },
+  {
+    symbol: "NAS100",
+    name: "US Tech 100",
+    bid: "21,084.5",
+    ask: "21,086.0",
+    change: "-0.21%",
+    up: false,
+  },
+  {
+    symbol: "US30",
+    name: "Wall Street 30",
+    bid: "44,218",
+    ask: "44,222",
+    change: "+0.09%",
+    up: true,
+  },
 ];
 
 const PAGE_COUNT = 4;
@@ -91,7 +156,172 @@ const ICONS = {
   remove: IconRemove,
 } as const;
 
+function SymbolsPanel({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/95 text-ivory backdrop-blur-md">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Back
+        </button>
+        <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
+          Symbols
+        </span>
+      </header>
+      <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+          Quotes
+        </h1>
+        <p className="mt-2 text-sm text-fog">
+          Stub watchlist — live feeds wire later. No account secrets here.
+        </p>
+        <ul className="mt-6 divide-y divide-line border-y border-line">
+          {QUOTES.map((row) => (
+            <li
+              key={row.symbol}
+              className="flex items-center justify-between gap-4 py-4"
+            >
+              <div className="min-w-0">
+                <p className="font-semibold tracking-[0.08em] text-ivory">
+                  {row.symbol}
+                </p>
+                <p className="mt-0.5 text-xs text-fog">{row.name}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-sm tabular-nums text-mist">
+                  {row.bid}
+                  <span className="text-fog"> / </span>
+                  {row.ask}
+                </p>
+                <p
+                  className={`mt-0.5 text-xs font-medium tabular-nums ${
+                    row.up ? "text-edge" : "text-signal"
+                  }`}
+                >
+                  {row.change}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+function ScanPanel({ onBack }: { onBack: () => void }) {
+  const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
+  function onFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(URL.createObjectURL(file));
+    setFileName(file.name);
+  }
+
+  function clearPreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    setFileName(null);
+    if (inputRef.current) inputRef.current.value = "";
+  }
+
+  return (
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/95 text-ivory backdrop-blur-md">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+        <button
+          type="button"
+          onClick={onBack}
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Back
+        </button>
+        <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
+          Scan
+        </span>
+      </header>
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-8 sm:px-8">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+          Chart Scanner
+        </h1>
+        <p className="mt-2 text-sm text-fog">
+          Upload an MT5 chart screenshot. Preview stays on-device for now —
+          nothing is uploaded.
+        </p>
+
+        <input
+          ref={inputRef}
+          id={inputId}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={onFileChange}
+        />
+
+        {!previewUrl ? (
+          <label
+            htmlFor={inputId}
+            className="mt-8 flex min-h-56 cursor-pointer flex-col items-center justify-center border border-dashed border-line px-6 py-10 text-center transition-colors hover:border-signal/50 hover:bg-white/[0.02]"
+          >
+            <IconScan className="h-8 w-8 text-mist" />
+            <span className="mt-4 text-sm font-semibold tracking-[0.12em] text-ivory uppercase">
+              Upload MT5 screenshot
+            </span>
+            <span className="mt-2 max-w-xs text-xs leading-relaxed text-fog">
+              PNG or JPG from MetaTrader 5. Client-side preview only.
+            </span>
+          </label>
+        ) : (
+          <div className="mt-8 flex flex-1 flex-col">
+            <div className="relative min-h-56 overflow-hidden border border-line bg-ink-elevated">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewUrl}
+                alt={fileName ? `Preview of ${fileName}` : "Chart preview"}
+                className="max-h-[50vh] w-full object-contain"
+              />
+            </div>
+            <p className="mt-3 truncate text-xs text-fog">{fileName}</p>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <label
+                htmlFor={inputId}
+                className="inline-flex cursor-pointer items-center justify-center border border-line px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-mist uppercase transition-colors hover:border-edge/40 hover:text-ivory"
+              >
+                Replace
+              </label>
+              <button
+                type="button"
+                onClick={clearPreview}
+                className="inline-flex items-center justify-center border border-line px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-mist uppercase transition-colors hover:border-signal/40 hover:text-ivory"
+              >
+                Clear
+              </button>
+            </div>
+            <p className="mt-6 text-xs leading-relaxed text-fog">
+              Scan analysis is stubbed — connect vision/processing when ready.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function RobotConsole() {
+  const [view, setView] = useState<ConsoleView>("home");
   const [activePage, setActivePage] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
   const [pressed, setPressed] = useState<ActionId | null>(null);
@@ -108,6 +338,31 @@ export function RobotConsole() {
     window.setTimeout(() => setPressed(null), 220);
   }
 
+  function onAction(id: Exclude<ActionId, "add">) {
+    if (id === "symbols") {
+      setPressed(id);
+      window.setTimeout(() => setPressed(null), 220);
+      setView("symbols");
+      return;
+    }
+    if (id === "scan") {
+      setPressed(id);
+      window.setTimeout(() => setPressed(null), 220);
+      setView("scan");
+      return;
+    }
+    const action = ACTIONS.find((item) => item.id === id);
+    flash(id, action?.hint ?? "");
+  }
+
+  if (view === "symbols") {
+    return <SymbolsPanel onBack={() => setView("home")} />;
+  }
+
+  if (view === "scan") {
+    return <ScanPanel onBack={() => setView("home")} />;
+  }
+
   return (
     <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
       <div aria-hidden className="pointer-events-none absolute inset-0">
@@ -117,10 +372,10 @@ export function RobotConsole() {
           fill
           priority
           sizes="100vw"
-          className="console-hero-media object-cover object-[center_28%]"
+          className="console-hero-media object-cover object-[center_top]"
         />
-        <div className="absolute inset-0 bg-[radial-gradient(70%_48%_at_50%_22%,rgba(255,106,42,0.16),transparent_58%),linear-gradient(180deg,rgba(6,8,12,0.55)_0%,rgba(6,8,12,0.18)_28%,rgba(6,8,12,0.55)_58%,rgba(6,8,12,0.96)_100%)]" />
-        <div className="console-filament pointer-events-none absolute inset-x-0 top-[10%] mx-auto h-[46%] w-[min(100vw,40rem)] opacity-70" />
+        <div className="absolute inset-0 bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]" />
+        <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
       </div>
 
       <header className="relative z-20 flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-10">
@@ -141,8 +396,8 @@ export function RobotConsole() {
             <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
               Lumoedge
             </p>
-            <p className="console-rise-delay-1 mt-2 text-[0.7rem] font-medium tracking-[0.34em] text-fog uppercase">
-              Robot console
+            <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
+              powered by lumoedge.
             </p>
           </div>
 
@@ -154,7 +409,7 @@ export function RobotConsole() {
                 <button
                   key={action.id}
                   type="button"
-                  onClick={() => flash(action.id, action.hint)}
+                  onClick={() => onAction(action.id)}
                   className={`group flex flex-col items-center gap-2 px-1 py-2 text-ivory transition-[transform,color] duration-200 hover:text-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
                     isPressed ? "scale-95 text-signal" : ""
                   }`}
