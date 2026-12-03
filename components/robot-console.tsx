@@ -507,7 +507,7 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
 
       {selected ? (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-4 py-6 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 py-8 backdrop-blur-sm"
           role="presentation"
           onClick={cancelDraft}
         >
@@ -517,7 +517,7 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
             aria-modal="true"
             aria-labelledby="configure-symbol-heading"
             onClick={(event) => event.stopPropagation()}
-            className="w-full max-w-md border border-line bg-ink-elevated px-5 py-6 shadow-[0_20px_60px_rgba(0,0,0,0.45)]"
+            className="max-h-[min(85dvh,36rem)] w-full max-w-md overflow-y-auto border border-line bg-ink-elevated px-5 py-6 shadow-[0_20px_60px_rgba(0,0,0,0.45)]"
           >
             <h3
               id="configure-symbol-heading"
