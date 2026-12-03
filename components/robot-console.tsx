@@ -199,6 +199,8 @@ function ConsoleBottomNav({
 }
 
 function SymbolsPanel({ onBack }: { onBack: () => void }) {
+  const [tab, setTab] = useState<"allow" | "allowed">("allow");
+  const [query, setQuery] = useState("");
   const [allowed, setAllowed] = useState<AllowedSymbol[]>([]);
   const [selected, setSelected] = useState<(typeof ALLOW_SYMBOLS)[number] | null>(
     null,
@@ -206,10 +208,27 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
   const [lotsize, setLotsize] = useState("0.01");
   const [trades, setTrades] = useState("1");
   const [formError, setFormError] = useState<string | null>(null);
+  const lotInputRef = useRef<HTMLInputElement>(null);
+
+  const normalizedQuery = query.trim().toLowerCase();
 
   const allowList = ALLOW_SYMBOLS.filter(
     (row) => !allowed.some((item) => item.symbol === row.symbol),
-  );
+  ).filter((row) => {
+    if (!normalizedQuery) return true;
+    return (
+      row.symbol.toLowerCase().includes(normalizedQuery) ||
+      row.name.toLowerCase().includes(normalizedQuery)
+    );
+  });
+
+  const allowedList = allowed.filter((item) => {
+    if (!normalizedQuery) return true;
+    return (
+      item.symbol.toLowerCase().includes(normalizedQuery) ||
+      item.name.toLowerCase().includes(normalizedQuery)
+    );
+  });
 
   function selectSymbol(row: (typeof ALLOW_SYMBOLS)[number]) {
     setSelected(row);
@@ -222,6 +241,25 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     setSelected(null);
     setFormError(null);
   }
+
+  useEffect(() => {
+    if (!selected) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusTimer = window.setTimeout(() => lotInputRef.current?.focus(), 40);
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setSelected(null);
+        setFormError(null);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selected]);
 
   function saveSymbol(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -257,11 +295,19 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     ]);
     setSelected(null);
     setFormError(null);
+    setTab("allowed");
   }
 
   function removeAllowed(symbol: string) {
     setAllowed((prev) => prev.filter((item) => item.symbol !== symbol));
     if (selected?.symbol === symbol) cancelDraft();
+  }
+
+  function trySelectFromSearch() {
+    const match = allowList.find(
+      (row) => row.symbol.toLowerCase() === normalizedQuery.replace(/\.mic$/i, ""),
+    );
+    if (match) selectSymbol(match);
   }
 
   return (
@@ -283,14 +329,62 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
         <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
           Quotes
         </h1>
-        <p className="mt-2 text-sm text-fog">
-          Pick a symbol to allow, set lot size and trades, then save. Nothing is
-          persisted yet.
-        </p>
+
+        <div
+          className="mt-4 flex rounded-full bg-ink-elevated p-1"
+          role="tablist"
+          aria-label="Symbol lists"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "allow"}
+            onClick={() => setTab("allow")}
+            className={`flex-1 rounded-full px-3 py-2.5 text-center text-[0.72rem] font-semibold tracking-[0.04em] transition-colors sm:text-sm ${
+              tab === "allow"
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ink"
+                : "text-fog hover:text-mist"
+            }`}
+          >
+            Allow Symbols
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "allowed"}
+            onClick={() => setTab("allowed")}
+            className={`flex-1 rounded-full px-3 py-2.5 text-center text-[0.72rem] font-semibold tracking-[0.04em] transition-colors sm:text-sm ${
+              tab === "allowed"
+                ? "bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ink"
+                : "text-fog hover:text-mist"
+            }`}
+          >
+            Allowed Symbols
+          </button>
+        </div>
+
+        <label className="mt-4 block">
+          <span className="sr-only">Search symbols</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                trySelectFromSearch();
+              }
+            }}
+            placeholder="Type or edit a symbol, e.g. XAUUSD.mic"
+            className="w-full rounded-full border border-line bg-[#151a22] px-5 py-3.5 text-sm text-ivory outline-none placeholder:text-fog/80 focus:border-signal/45"
+          />
+        </label>
 
         <div className="mt-6 grid grid-cols-2 items-start gap-3 sm:gap-6">
           <section
-            className="min-w-0 border-r border-line pr-3 sm:pr-6"
+            className={`min-w-0 border-r border-line pr-3 sm:pr-6 ${
+              tab === "allow" ? "opacity-100" : "opacity-55"
+            }`}
             aria-labelledby="allow-symbol-heading"
           >
             <h2
@@ -302,54 +396,54 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
             <ul className="mt-3 divide-y divide-line border-y border-line">
               {allowList.length === 0 ? (
                 <li className="py-4 text-xs text-fog sm:text-sm">
-                  Every listed symbol is already allowed.
+                  {normalizedQuery
+                    ? "No matching symbols to allow."
+                    : "Every listed symbol is already allowed."}
                 </li>
               ) : (
-                allowList.map((row) => {
-                  const isDraft = selected?.symbol === row.symbol;
-                  return (
-                    <li key={row.symbol}>
-                      <button
-                        type="button"
-                        onClick={() => selectSymbol(row)}
-                        className={`flex w-full flex-col gap-1 py-3 text-left transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:py-3.5 ${
-                          isDraft
-                            ? "bg-white/[0.03]"
-                            : "hover:bg-white/[0.02]"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[0.8rem] font-semibold tracking-[0.06em] text-ivory sm:text-sm sm:tracking-[0.08em]">
-                            {row.symbol}
-                          </p>
-                          <p className="mt-0.5 text-[0.65rem] text-fog sm:text-xs">
-                            {row.name}
-                          </p>
-                        </div>
-                        <div className="sm:text-right">
-                          <p className="text-[0.7rem] tabular-nums text-mist sm:text-sm">
-                            {row.bid}
-                            <span className="text-fog"> / </span>
-                            {row.ask}
-                          </p>
-                          <p
-                            className={`mt-0.5 text-[0.65rem] font-medium tabular-nums sm:text-xs ${
-                              row.up ? "text-edge" : "text-signal"
-                            }`}
-                          >
-                            {row.change}
-                          </p>
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })
+                allowList.map((row) => (
+                  <li key={row.symbol}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTab("allow");
+                        selectSymbol(row);
+                      }}
+                      className="flex w-full flex-col gap-1 py-3 text-left transition-colors hover:bg-white/[0.02] sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:py-3.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[0.8rem] font-semibold tracking-[0.06em] text-ivory sm:text-sm sm:tracking-[0.08em]">
+                          {row.symbol}
+                        </p>
+                        <p className="mt-0.5 text-[0.65rem] text-fog sm:text-xs">
+                          {row.name}
+                        </p>
+                      </div>
+                      <div className="sm:text-right">
+                        <p className="text-[0.7rem] tabular-nums text-mist sm:text-sm">
+                          {row.bid}
+                          <span className="text-fog"> / </span>
+                          {row.ask}
+                        </p>
+                        <p
+                          className={`mt-0.5 text-[0.65rem] font-medium tabular-nums sm:text-xs ${
+                            row.up ? "text-edge" : "text-signal"
+                          }`}
+                        >
+                          {row.change}
+                        </p>
+                      </div>
+                    </button>
+                  </li>
+                ))
               )}
             </ul>
           </section>
 
           <section
-            className="min-w-0 pl-1 sm:pl-0"
+            className={`min-w-0 pl-1 sm:pl-0 ${
+              tab === "allowed" ? "opacity-100" : "opacity-55"
+            }`}
             aria-labelledby="allowed-symbol-heading"
           >
             <h2
@@ -358,14 +452,15 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
             >
               Allowed symbol
             </h2>
-            {allowed.length === 0 ? (
+            {allowedList.length === 0 ? (
               <p className="mt-3 border border-dashed border-line px-3 py-4 text-xs leading-relaxed text-fog sm:text-sm">
-                No allowed symbols yet. Select one on the left, set lot size and
-                trades, then Save.
+                {normalizedQuery
+                  ? "No matching allowed symbols."
+                  : "No allowed symbols yet. Select one on the left, set lot size and trades, then Save."}
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-line border-y border-line">
-                {allowed.map((item) => (
+                {allowedList.map((item) => (
                   <li
                     key={item.symbol}
                     className="flex items-start justify-between gap-2 py-3 sm:gap-3 sm:py-3.5"
@@ -396,27 +491,37 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
             )}
           </section>
         </div>
+      </div>
 
-        {selected ? (
+      {selected ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 px-4 py-6 backdrop-blur-sm sm:items-center"
+          role="presentation"
+          onClick={cancelDraft}
+        >
           <form
             onSubmit={saveSymbol}
-            className="mt-6 border border-line bg-ink-elevated/60 px-4 py-5"
+            role="dialog"
+            aria-modal="true"
             aria-labelledby="configure-symbol-heading"
+            onClick={(event) => event.stopPropagation()}
+            className="w-full max-w-md border border-line bg-ink-elevated px-5 py-6 shadow-[0_20px_60px_rgba(0,0,0,0.45)]"
           >
             <h3
               id="configure-symbol-heading"
-              className="text-sm font-semibold tracking-[0.08em] text-ivory"
+              className="text-lg font-semibold tracking-[0.06em] text-ivory"
             >
               Configure {selected.symbol}
             </h3>
-            <p className="mt-1 text-xs text-fog">
+            <p className="mt-2 text-xs leading-relaxed text-fog">
               Choosing a symbol does not save it. Enter lot size and trades,
               then Save.
             </p>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4">
               <label className="block text-xs tracking-[0.12em] text-fog uppercase">
                 Lot size
                 <input
+                  ref={lotInputRef}
                   type="number"
                   inputMode="decimal"
                   step="0.01"
@@ -444,24 +549,24 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
                 {formError}
               </p>
             ) : null}
-            <div className="mt-5 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap gap-3">
               <button
                 type="submit"
-                className="console-cta inline-flex items-center justify-center px-5 py-2.5 text-xs font-semibold tracking-[0.16em] text-ivory uppercase"
+                className="console-cta inline-flex flex-1 items-center justify-center rounded-full px-5 py-3 text-xs font-semibold tracking-[0.16em] text-ivory uppercase"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={cancelDraft}
-                className="inline-flex items-center justify-center border border-line px-5 py-2.5 text-xs font-semibold tracking-[0.16em] text-mist uppercase transition-colors hover:text-ivory"
+                className="inline-flex items-center justify-center rounded-full border border-line px-5 py-3 text-xs font-semibold tracking-[0.16em] text-mist uppercase transition-colors hover:text-ivory"
               >
                 Cancel
               </button>
             </div>
           </form>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </div>
   );
 }
