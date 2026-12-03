@@ -12,7 +12,8 @@ import {
 } from "react";
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
-type ConsoleView = "home" | "symbols" | "scan" | "metatrader";
+type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
+type BottomNavId = "home" | "metatrader" | "settings";
 
 type AllowedSymbol = {
   symbol: string;
@@ -166,20 +167,31 @@ function ConsoleBottomNav({
   active,
   onHome,
   onMetatrader,
+  onSettings,
 }: {
-  active: "home" | "metatrader";
+  active: BottomNavId;
   onHome: () => void;
   onMetatrader: () => void;
+  onSettings: () => void;
 }) {
   return (
     <nav
-      className="mt-4 flex items-center justify-center gap-10 pb-[max(0.85rem,env(safe-area-inset-bottom))]"
+      className="mt-4 grid grid-cols-3 items-center pb-[max(0.85rem,env(safe-area-inset-bottom))]"
       aria-label="Console navigation"
     >
       <button
         type="button"
+        onClick={onMetatrader}
+        className={`justify-self-start text-[0.68rem] font-semibold tracking-[0.12em] lowercase transition-colors sm:text-[0.72rem] ${
+          active === "metatrader" ? "text-ivory" : "text-fog hover:text-mist"
+        }`}
+      >
+        metatrader
+      </button>
+      <button
+        type="button"
         onClick={onHome}
-        className={`text-[0.72rem] font-semibold tracking-[0.18em] uppercase transition-colors ${
+        className={`justify-self-center text-[0.72rem] font-semibold tracking-[0.18em] uppercase transition-colors ${
           active === "home" ? "text-ivory" : "text-fog hover:text-mist"
         }`}
       >
@@ -187,12 +199,12 @@ function ConsoleBottomNav({
       </button>
       <button
         type="button"
-        onClick={onMetatrader}
-        className={`text-[0.72rem] font-semibold tracking-[0.14em] lowercase transition-colors ${
-          active === "metatrader" ? "text-ivory" : "text-fog hover:text-mist"
+        onClick={onSettings}
+        className={`justify-self-end text-[0.72rem] font-semibold tracking-[0.14em] transition-colors ${
+          active === "settings" ? "text-ivory" : "text-fog hover:text-mist"
         }`}
       >
-        metatrader
+        Settings
       </button>
     </nav>
   );
@@ -679,7 +691,13 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
-function MetatraderPanel({ onHome }: { onHome: () => void }) {
+function MetatraderPanel({
+  onHome,
+  onSettings,
+}: {
+  onHome: () => void;
+  onSettings: () => void;
+}) {
   return (
     <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
@@ -709,6 +727,52 @@ function MetatraderPanel({ onHome }: { onHome: () => void }) {
             active="metatrader"
             onHome={onHome}
             onMetatrader={() => undefined}
+            onSettings={onSettings}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsPanel({
+  onHome,
+  onMetatrader,
+}: {
+  onHome: () => void;
+  onMetatrader: () => void;
+}) {
+  return (
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+        <button
+          type="button"
+          onClick={onHome}
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Back
+        </button>
+        <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
+          Settings
+        </span>
+      </header>
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-3 sm:px-8">
+        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+          Settings
+        </h1>
+        <p className="mt-2 text-sm text-fog">
+          Preferences stub — account, notifications, and host defaults land
+          here later.
+        </p>
+        <div className="mt-8 border border-dashed border-line px-4 py-8 text-sm text-fog">
+          No settings configured yet.
+        </div>
+        <div className="mt-auto">
+          <ConsoleBottomNav
+            active="settings"
+            onHome={onHome}
+            onMetatrader={onMetatrader}
+            onSettings={() => undefined}
           />
         </div>
       </div>
@@ -759,7 +823,21 @@ export function RobotConsole() {
   }
 
   if (view === "metatrader") {
-    return <MetatraderPanel onHome={() => setView("home")} />;
+    return (
+      <MetatraderPanel
+        onHome={() => setView("home")}
+        onSettings={() => setView("settings")}
+      />
+    );
+  }
+
+  if (view === "settings") {
+    return (
+      <SettingsPanel
+        onHome={() => setView("home")}
+        onMetatrader={() => setView("metatrader")}
+      />
+    );
   }
 
   return (
@@ -870,6 +948,7 @@ export function RobotConsole() {
             active="home"
             onHome={() => setView("home")}
             onMetatrader={() => setView("metatrader")}
+            onSettings={() => setView("settings")}
           />
         </section>
       </main>
