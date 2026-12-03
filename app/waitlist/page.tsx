@@ -28,7 +28,7 @@ export default function WaitlistPage() {
           Lumoedge
         </Link>
         <Link
-          href="/sign-in"
+          href="/"
           className="text-sm text-fog transition-colors hover:text-ivory"
         >
           Get access

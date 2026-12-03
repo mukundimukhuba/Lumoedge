@@ -40,6 +40,7 @@ import { brokerLogoUrl } from "@/lib/mt5-brokers";
 import {
   remoteDismissTrade,
   remoteFetchCalendar,
+  remoteFindMentor,
   remoteFindSubscriber,
   remoteKeyByCode,
   remoteMarkCalendarFlashed,
@@ -2757,9 +2758,10 @@ export function RobotConsole() {
         if (!cancelled) router.replace("/sign-in");
         return;
       }
-      const [remote, sub] = await Promise.all([
+      const [remote, sub, mentor] = await Promise.all([
         remoteKeyByCode(code),
         remoteFindSubscriber(email),
+        remoteFindMentor(email),
       ]);
       if (cancelled) return;
       const key = remote.key;
@@ -2767,7 +2769,8 @@ export function RobotConsole() {
       const emailOk = !holder || email === holder;
       const eaOk = !key?.eaId || key.eaId === session.eaId;
       const approved =
-        sub.ok && sub.subscriber?.status === "approved";
+        (mentor.ok && mentor.mentor?.status === "approved") ||
+        (sub.ok && sub.subscriber?.status === "approved");
       if (!approved || !key || key.status !== "active" || !emailOk || !eaOk) {
         clearAccessSession();
         router.replace("/sign-in");

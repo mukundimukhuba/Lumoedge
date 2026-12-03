@@ -5,6 +5,7 @@ import type {
   CalendarEvent,
   LicenseKey,
   ManagedEa,
+  Mentor,
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
@@ -72,6 +73,139 @@ export async function remoteSaveAdminState(
       };
     }
     return { ok: true, state: payload.state };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteSignUp(input: {
+  name: string;
+  email: string;
+  contact: string;
+  password: string;
+}): Promise<{ ok: boolean; mentor?: Mentor; error?: string }> {
+  try {
+    const response = await fetch("/api/auth/signup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      mentor?: Mentor;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.mentor) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, mentor: payload.mentor };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteForgotPassword(email: string): Promise<{
+  ok: boolean;
+  message?: string;
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      message?: string;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, message: payload.message };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteFindMentor(
+  email: string,
+): Promise<{ ok: boolean; mentor: Mentor | null; error?: string }> {
+  try {
+    const response = await fetch(
+      `/api/access/mentor-status?email=${encodeURIComponent(email)}`,
+      { cache: "no-store" },
+    );
+    const payload = await parseJson<{
+      ok: boolean;
+      mentor?: Mentor | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        mentor: null,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, mentor: payload.mentor ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      mentor: null,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteUpdateMentorStatus(input: {
+  id: string;
+  status: Mentor["status"];
+}): Promise<{
+  ok: boolean;
+  mentor?: Mentor;
+  subscriber?: Subscriber | null;
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/admin/mentors", {
+      method: "PATCH",
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      mentor?: Mentor;
+      subscriber?: Subscriber | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.mentor) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return {
+      ok: true,
+      mentor: payload.mentor,
+      subscriber: payload.subscriber ?? null,
+    };
   } catch (error) {
     return {
       ok: false,
