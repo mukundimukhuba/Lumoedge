@@ -146,6 +146,16 @@ body {
   }
 }
 
+@keyframes ea-bubble-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
 .console-filament {
   background: radial-gradient(
     closest-side,
@@ -193,6 +203,10 @@ body {
   animation: rise-in 0.85s cubic-bezier(0.22, 1, 0.36, 1) 0.3s both;
 }
 
+.console-ea-bubble {
+  animation: ea-bubble-float 3.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
   .animate-rise-delay-1,
@@ -206,7 +220,8 @@ body {
   .light-pulse,
   .console-filament,
   .console-hero-media,
-  .console-cta-sheen {
+  .console-cta-sheen,
+  .console-ea-bubble {
     animation: none;
   }
 }

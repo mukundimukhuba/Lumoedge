@@ -749,6 +749,105 @@ function ScanPanel({ onBack }: { onBack: () => void }) {
   );
 }
 
+type BrokerCompany = {
+  id: string;
+  name: string;
+  region: string;
+  accent: string;
+  servers: string[];
+};
+
+const BROKER_CATALOG: BrokerCompany[] = [
+  {
+    id: "exness-sc",
+    name: "Exness (SC) Ltd",
+    region: "Seychelles",
+    accent: "#f5a623",
+    servers: ["Exness-MT5Real5", "Exness-MT5Real8", "Exness-MT5Trial7"],
+  },
+  {
+    id: "razor",
+    name: "Razor Markets",
+    region: "South Africa",
+    accent: "#e11d48",
+    servers: ["RazorMarkets-Live", "RazorMarkets-Demo"],
+  },
+  {
+    id: "accumarkets",
+    name: "Accumarkets",
+    region: "South Africa",
+    accent: "#0ea5e9",
+    servers: ["Accumarkets-MT5", "Accumarkets-MT5Demo"],
+  },
+  {
+    id: "rcg",
+    name: "RCG Markets",
+    region: "South Africa",
+    accent: "#a855f7",
+    servers: ["RCGMarkets-Live", "RCGMarkets-Demo"],
+  },
+  {
+    id: "banxso",
+    name: "Banxso",
+    region: "South Africa",
+    accent: "#22c55e",
+    servers: ["Banxso-MT5", "Banxso-MT5Demo"],
+  },
+  {
+    id: "scope",
+    name: "Scope Markets",
+    region: "South Africa",
+    accent: "#fb7185",
+    servers: ["ScopeMarkets-Live", "ScopeMarkets-Demo"],
+  },
+  {
+    id: "xm-global",
+    name: "XM Global",
+    region: "Belize",
+    accent: "#ef4444",
+    servers: ["XMGlobal-MT5 2", "XMGlobal-MT5 4", "XMGlobal-Demo"],
+  },
+];
+
+type AppThemeId = "ember" | "signal" | "edge" | "ivory";
+
+const APP_THEMES: {
+  id: AppThemeId;
+  label: string;
+  ctaFrom: string;
+  ctaTo: string;
+  signal: string;
+}[] = [
+  {
+    id: "signal",
+    label: "Signal ember",
+    ctaFrom: "#b91c1c",
+    ctaTo: "#fb7185",
+    signal: "#ff6a2a",
+  },
+  {
+    id: "ember",
+    label: "Gold filament",
+    ctaFrom: "#92400e",
+    ctaTo: "#d8b56a",
+    signal: "#d8b56a",
+  },
+  {
+    id: "edge",
+    label: "Edge teal",
+    ctaFrom: "#0f766e",
+    ctaTo: "#6fd6b0",
+    signal: "#6fd6b0",
+  },
+  {
+    id: "ivory",
+    label: "Ivory steel",
+    ctaFrom: "#334155",
+    ctaTo: "#94a3b8",
+    signal: "#c8d2dc",
+  },
+];
+
 function MetatraderPanel({
   onHome,
   onSettings,
@@ -756,30 +855,241 @@ function MetatraderPanel({
   onHome: () => void;
   onSettings: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const [selectedBroker, setSelectedBroker] = useState<BrokerCompany | null>(
+    null,
+  );
+  const [selectedServer, setSelectedServer] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [connected, setConnected] = useState<{
+    broker: string;
+    server: string;
+  } | null>(null);
+
+  const normalized = query.trim().toLowerCase();
+  const brokers = BROKER_CATALOG.filter((broker) => {
+    if (!normalized) return true;
+    return (
+      broker.name.toLowerCase().includes(normalized) ||
+      broker.region.toLowerCase().includes(normalized)
+    );
+  });
+
+  function goBackStep() {
+    if (connected) {
+      setConnected(null);
+      setSelectedServer(null);
+      setSelectedBroker(null);
+      return;
+    }
+    if (selectedBroker) {
+      setSelectedBroker(null);
+      setSelectedServer(null);
+      return;
+    }
+    onHome();
+  }
+
+  function connectServer() {
+    if (!selectedBroker || !selectedServer) return;
+    setConnecting(true);
+    window.setTimeout(() => {
+      setConnecting(false);
+      setConnected({
+        broker: selectedBroker.name,
+        server: selectedServer,
+      });
+    }, 700);
+  }
+
   return (
     <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
         <button
           type="button"
-          onClick={onHome}
-          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+          onClick={goBackStep}
+          className="flex h-9 w-9 items-center justify-center rounded-full bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] text-ivory"
+          aria-label="Back"
         >
-          Back
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" aria-hidden>
+            <path
+              d="M14.5 6.5 9 12l5.5 5.5"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </button>
         <span className="text-[0.65rem] font-medium tracking-[0.18em] text-mist lowercase">
           metatrader
         </span>
       </header>
+
       <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-3 sm:px-8">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
-          MetaTrader
-        </h1>
-        <p className="mt-2 text-sm text-fog">
-          Connection stub — host a robot key and link an MT5 terminal later.
+        <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-fog uppercase">
+          Edges
         </p>
-        <div className="mt-8 border border-dashed border-line px-4 py-8 text-sm text-fog">
-          No terminal linked yet.
-        </div>
+        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+          Connect broker
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-fog">
+          Search MetaQuotes companies (e.g. Exness (SC) Ltd), pick the numbered
+          MT5 server from your terminal, then connect · local catalog.
+        </p>
+        <p className="mt-3 text-sm font-medium text-edge">
+          {connected
+            ? `Connected · ${connected.server}`
+            : "MT5 bridge ready · 112ms"}
+        </p>
+
+        {connected ? (
+          <div className="mt-8 border border-line bg-ink-elevated px-4 py-5">
+            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
+              Active link
+            </p>
+            <p className="mt-2 text-lg font-semibold text-ivory">
+              {connected.broker}
+            </p>
+            <p className="mt-1 font-mono text-sm text-fog">{connected.server}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setConnected(null);
+                setSelectedServer(null);
+                setSelectedBroker(null);
+              }}
+              className="mt-5 text-sm font-semibold tracking-[0.08em] text-signal uppercase"
+            >
+              Disconnect
+            </button>
+          </div>
+        ) : selectedBroker ? (
+          <div className="mt-6">
+            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+              MT5 server · {selectedBroker.name}
+            </p>
+            <ul className="mt-3 divide-y divide-line border-y border-line">
+              {selectedBroker.servers.map((server) => {
+                const active = selectedServer === server;
+                return (
+                  <li key={server}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedServer(server)}
+                      className={`flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors ${
+                        active ? "text-signal" : "text-ivory hover:text-mist"
+                      }`}
+                    >
+                      <span className="font-mono text-sm">{server}</span>
+                      <span
+                        className={`h-4 w-4 rounded-full border ${
+                          active
+                            ? "border-signal bg-signal"
+                            : "border-line bg-transparent"
+                        }`}
+                      />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <button
+              type="button"
+              disabled={!selectedServer || connecting}
+              onClick={connectServer}
+              className="console-cta mt-6 w-full rounded-full px-5 py-3.5 text-sm font-bold tracking-[0.14em] text-ivory uppercase disabled:opacity-45"
+            >
+              {connecting ? "Connecting…" : "Connect"}
+            </button>
+          </div>
+        ) : (
+          <div className="mt-6">
+            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+              Broker
+            </p>
+            <label className="mt-2 flex items-center gap-3 rounded-xl border border-[color-mix(in_oklab,var(--cta-from)_75%,transparent)] bg-ink-elevated px-3 py-3">
+              <svg
+                viewBox="0 0 24 24"
+                className="h-4 w-4 shrink-0 text-[var(--cta-from)]"
+                fill="none"
+                aria-hidden
+              >
+                <circle
+                  cx="11"
+                  cy="11"
+                  r="6.5"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                />
+                <path
+                  d="m16 16 3.5 3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span className="sr-only">Search brokers</span>
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search Exness, XM Global, Razor..."
+                className="w-full bg-transparent text-sm text-ivory outline-none placeholder:text-fog/80"
+              />
+            </label>
+
+            <ul className="mt-4 divide-y divide-line border-y border-line">
+              {brokers.length === 0 ? (
+                <li className="py-5 text-sm text-fog">No matching companies.</li>
+              ) : (
+                brokers.map((broker) => (
+                  <li key={broker.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedBroker(broker);
+                        setSelectedServer(null);
+                      }}
+                      className="flex w-full items-center gap-3 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
+                    >
+                      <span
+                        aria-hidden
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-ink"
+                        style={{ backgroundColor: broker.accent }}
+                      >
+                        {broker.name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-semibold text-ivory">
+                          {broker.name}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-fog">
+                          {broker.region}
+                        </span>
+                      </span>
+                      <svg
+                        viewBox="0 0 24 24"
+                        className="h-4 w-4 shrink-0 text-fog"
+                        fill="none"
+                        aria-hidden
+                      >
+                        <path
+                          d="m9 6 6 6-6 6"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
+          </div>
+        )}
+
         <div className="mt-auto">
           <ConsoleBottomNav
             active="metatrader"
@@ -796,10 +1106,144 @@ function MetatraderPanel({
 function SettingsPanel({
   onHome,
   onMetatrader,
+  onOpenScanner,
+  themeId,
+  onThemeChange,
 }: {
   onHome: () => void;
   onMetatrader: () => void;
+  onOpenScanner: () => void;
+  themeId: AppThemeId;
+  onThemeChange: (id: AppThemeId) => void;
 }) {
+  const [screen, setScreen] = useState<"list" | "colour" | "calendar">("list");
+
+  if (screen === "colour") {
+    return (
+      <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+        <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+          <button
+            type="button"
+            onClick={() => setScreen("list")}
+            className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+          >
+            Back
+          </button>
+          <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
+            Colour
+          </span>
+        </header>
+        <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+            Colour app changer
+          </h1>
+          <p className="mt-2 text-sm text-fog">
+            Pick a console accent. Applies instantly on this device.
+          </p>
+          <ul className="mt-6 space-y-3">
+            {APP_THEMES.map((theme) => {
+              const active = theme.id === themeId;
+              return (
+                <li key={theme.id}>
+                  <button
+                    type="button"
+                    onClick={() => onThemeChange(theme.id)}
+                    className={`flex w-full items-center gap-3 border px-4 py-3 text-left transition-colors ${
+                      active
+                        ? "border-signal bg-ink-elevated"
+                        : "border-line hover:border-mist/40"
+                    }`}
+                  >
+                    <span
+                      aria-hidden
+                      className="h-8 w-8 rounded-full"
+                      style={{
+                        background: `linear-gradient(90deg, ${theme.ctaFrom}, ${theme.ctaTo})`,
+                      }}
+                    />
+                    <span className="flex-1 font-semibold text-ivory">
+                      {theme.label}
+                    </span>
+                    {active ? (
+                      <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-edge uppercase">
+                        Active
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  if (screen === "calendar") {
+    return (
+      <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+        <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+          <button
+            type="button"
+            onClick={() => setScreen("list")}
+            className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+          >
+            Back
+          </button>
+          <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
+            Calendar
+          </span>
+        </header>
+        <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
+          <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+            Calendar
+          </h1>
+          <p className="mt-2 text-sm text-fog">
+            Economic calendar stub — high-impact events will land here.
+          </p>
+          <div className="mt-6 divide-y divide-line border-y border-line">
+            {[
+              { when: "Today · 14:30", event: "US CPI m/m", impact: "High" },
+              { when: "Thu · 09:00", event: "ECB rate decision", impact: "High" },
+              { when: "Fri · 12:30", event: "NFP", impact: "High" },
+            ].map((row) => (
+              <div key={row.event} className="flex items-start justify-between gap-3 py-3.5">
+                <div>
+                  <p className="text-xs text-fog">{row.when}</p>
+                  <p className="mt-1 font-semibold text-ivory">{row.event}</p>
+                </div>
+                <span className="text-[0.62rem] font-semibold tracking-[0.12em] text-signal uppercase">
+                  {row.impact}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const items = [
+    {
+      id: "colour",
+      label: "Colour app changer",
+      hint: "Accent and CTA theme",
+      onClick: () => setScreen("colour"),
+    },
+    {
+      id: "scanner",
+      label: "Chart scanner",
+      hint: "Upload MT5 chart screenshots",
+      onClick: onOpenScanner,
+    },
+    {
+      id: "calendar",
+      label: "Calendar",
+      hint: "Economic events stub",
+      onClick: () => setScreen("calendar"),
+    },
+  ] as const;
+
   return (
     <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
@@ -819,12 +1263,42 @@ function SettingsPanel({
           Settings
         </h1>
         <p className="mt-2 text-sm text-fog">
-          Preferences stub — account, notifications, and host defaults land
-          here later.
+          Console preferences for colour, scanning, and calendar.
         </p>
-        <div className="mt-8 border border-dashed border-line px-4 py-8 text-sm text-fog">
-          No settings configured yet.
-        </div>
+        <ul className="mt-6 divide-y divide-line border-y border-line">
+          {items.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                onClick={item.onClick}
+                className="flex w-full items-center justify-between gap-3 py-4 text-left transition-colors hover:bg-white/[0.02]"
+              >
+                <span>
+                  <span className="block font-semibold text-ivory">
+                    {item.label}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-fog">
+                    {item.hint}
+                  </span>
+                </span>
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0 text-fog"
+                  fill="none"
+                  aria-hidden
+                >
+                  <path
+                    d="m9 6 6 6-6 6"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </li>
+          ))}
+        </ul>
         <div className="mt-auto">
           <ConsoleBottomNav
             active="settings"
@@ -838,10 +1312,171 @@ function SettingsPanel({
   );
 }
 
+function EaControlBubble({
+  onOpen,
+}: {
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label="Open EA controls"
+      className="console-ea-bubble fixed right-4 bottom-[max(5.5rem,env(safe-area-inset-bottom)+4.5rem)] z-40 h-14 w-14 overflow-hidden rounded-full border border-white/25 bg-ink-elevated shadow-[0_10px_28px_rgba(0,0,0,0.55)] transition-transform duration-200 hover:scale-105 active:scale-95 sm:right-6"
+    >
+      <Image
+        src="/media/robot-console-hero-v4.jpg"
+        alt=""
+        fill
+        sizes="56px"
+        className="object-cover object-[center_18%]"
+      />
+      <span
+        aria-hidden
+        className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 rounded-full border border-ink bg-edge"
+      />
+    </button>
+  );
+}
+
+function EaControlMenu({
+  tradesRunning,
+  logLines,
+  onClose,
+  onScript,
+  onTradesRunning,
+  onStopEa,
+}: {
+  tradesRunning: number;
+  logLines: string[];
+  onClose: () => void;
+  onScript: () => void;
+  onTradesRunning: () => void;
+  onStopEa: () => void;
+}) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  const actions = [
+    { id: "script", label: "Script", onClick: onScript },
+    {
+      id: "trades",
+      label: "trades running",
+      onClick: onTradesRunning,
+    },
+    { id: "stop", label: "Stop EA", onClick: onStopEa },
+  ] as const;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4 py-8 backdrop-blur-sm"
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ea-control-heading"
+        onClick={(event) => event.stopPropagation()}
+        className="relative w-full max-w-sm border border-line bg-[#0b1017]/95 px-5 pt-8 pb-5 shadow-[0_24px_70px_rgba(0,0,0,0.55)]"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close EA menu"
+          className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center text-fog transition-colors hover:text-ivory"
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" aria-hidden>
+            <path
+              d="M6 6l12 12M18 6 6 18"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+
+        <div className="flex flex-col items-center text-center">
+          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-white/20">
+            <Image
+              src="/media/robot-console-hero-v4.jpg"
+              alt=""
+              fill
+              sizes="64px"
+              className="object-cover object-[center_18%]"
+            />
+            <span
+              aria-hidden
+              className="absolute right-1 bottom-1 h-2.5 w-2.5 rounded-full border border-ink bg-edge"
+            />
+          </div>
+          <span className="mt-3 rounded-full bg-edge px-2.5 py-0.5 text-[0.62rem] font-bold tracking-[0.16em] text-ink uppercase">
+            Active
+          </span>
+          <h2
+            id="ea-control-heading"
+            className="mt-2 font-display text-xl font-semibold tracking-[0.12em] text-ivory uppercase"
+          >
+            Lumoedge
+          </h2>
+        </div>
+
+        <div className="mt-6 grid grid-cols-3 gap-3">
+          {actions.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              onClick={action.onClick}
+              className="flex aspect-square flex-col items-center justify-center rounded-full border border-line bg-[#121821] px-2 text-center transition-colors hover:border-signal/45 hover:text-signal"
+            >
+              <span className="text-[0.62rem] leading-tight font-semibold tracking-[0.04em] text-ivory uppercase">
+                {action.label}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-5 rounded-xl border border-line bg-black/35 px-3 py-3 font-mono text-[0.68rem] leading-relaxed text-mist">
+          {logLines.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+          <p className="mt-2 text-fog">
+            trades live: {tradesRunning}
+          </p>
+          <p className="mt-2 flex items-center gap-2 text-[0.62rem] tracking-[0.08em] text-edge uppercase">
+            <span
+              aria-hidden
+              className="inline-block h-1.5 w-1.5 rounded-full bg-edge"
+            />
+            Server connected
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function RobotConsole() {
   const [view, setView] = useState<ConsoleView>("home");
   const [status, setStatus] = useState<string | null>(null);
   const [pressed, setPressed] = useState<ActionId | null>(null);
+  const [eaRunning, setEaRunning] = useState(false);
+  const [eaMenuOpen, setEaMenuOpen] = useState(false);
+  const [tradesRunning, setTradesRunning] = useState(0);
+  const [eaLog, setEaLog] = useState<string[]>([
+    "EA idle — press START on Home.",
+  ]);
+  const [themeId, setThemeId] = useState<AppThemeId>("signal");
 
   useEffect(() => {
     if (!status) return;
@@ -849,13 +1484,46 @@ export function RobotConsole() {
     return () => window.clearTimeout(id);
   }, [status]);
 
+  useEffect(() => {
+    const theme = APP_THEMES.find((item) => item.id === themeId) ?? APP_THEMES[0];
+    const root = document.documentElement;
+    root.style.setProperty("--cta-from", theme.ctaFrom);
+    root.style.setProperty("--cta-to", theme.ctaTo);
+    root.style.setProperty("--signal", theme.signal);
+  }, [themeId]);
+
   function flash(id: ActionId, message: string) {
     setPressed(id);
     setStatus(message);
     window.setTimeout(() => setPressed(null), 220);
   }
 
+  function startEa() {
+    setPressed("start");
+    window.setTimeout(() => setPressed(null), 220);
+    setEaRunning(true);
+    setTradesRunning(0);
+    setEaLog([
+      "EA armed on console.",
+      "Floating control ready.",
+      "Awaiting script / trades.",
+    ]);
+    setStatus("EA floating — tap the bubble for controls.");
+  }
+
+  function stopEa() {
+    setEaRunning(false);
+    setEaMenuOpen(false);
+    setTradesRunning(0);
+    setEaLog(["EA stopped."]);
+    setStatus("EA stopped.");
+  }
+
   function onAction(id: Exclude<ActionId, "add">) {
+    if (id === "start") {
+      startEa();
+      return;
+    }
     if (id === "symbols") {
       setPressed(id);
       window.setTimeout(() => setPressed(null), 220);
@@ -868,148 +1536,181 @@ export function RobotConsole() {
       setView("scan");
       return;
     }
+    if (id === "remove" && eaRunning) {
+      stopEa();
+      flash("remove", "Floating EA removed.");
+      return;
+    }
     const action = ACTIONS.find((item) => item.id === id);
     flash(id, action?.hint ?? "");
   }
 
-  if (view === "symbols") {
-    return <SymbolsPanel onBack={() => setView("home")} />;
-  }
-
-  if (view === "scan") {
-    return <ScanPanel onBack={() => setView("home")} />;
-  }
-
-  if (view === "metatrader") {
-    return (
+  const shell =
+    view === "symbols" ? (
+      <SymbolsPanel onBack={() => setView("home")} />
+    ) : view === "scan" ? (
+      <ScanPanel onBack={() => setView("home")} />
+    ) : view === "metatrader" ? (
       <MetatraderPanel
         onHome={() => setView("home")}
         onSettings={() => setView("settings")}
       />
-    );
-  }
-
-  if (view === "settings") {
-    return (
+    ) : view === "settings" ? (
       <SettingsPanel
         onHome={() => setView("home")}
         onMetatrader={() => setView("metatrader")}
+        onOpenScanner={() => setView("scan")}
+        themeId={themeId}
+        onThemeChange={setThemeId}
       />
-    );
-  }
+    ) : (
+      <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
+        <div aria-hidden className="pointer-events-none absolute inset-0">
+          <Image
+            src="/media/robot-console-hero-v4.jpg"
+            alt=""
+            fill
+            priority
+            sizes="100vw"
+            className="console-hero-media object-cover object-[center_top]"
+          />
+          <div className="absolute inset-0 bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]" />
+          <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
+        </div>
 
-  return (
-    <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
-      <div aria-hidden className="pointer-events-none absolute inset-0">
-        <Image
-          src="/media/robot-console-hero-v4.jpg"
-          alt=""
-          fill
-          priority
-          sizes="100vw"
-          className="console-hero-media object-cover object-[center_top]"
-        />
-        <div className="absolute inset-0 bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]" />
-        <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
-      </div>
+        <header className="relative z-20 flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-10">
+          <Link
+            href="/"
+            className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+          >
+            Home
+          </Link>
+          <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
+            Console
+          </span>
+        </header>
 
-      <header className="relative z-20 flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-10">
-        <Link
-          href="/"
-          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
-        >
-          Home
-        </Link>
-        <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
-          Console
-        </span>
-      </header>
+        <main className="relative z-10 flex flex-1 flex-col justify-end">
+          <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
+            <div className="flex flex-col items-center text-center">
+              <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
+                Lumoedge
+              </p>
+              <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
+                powered by lumoedge.
+              </p>
+            </div>
 
-      <main className="relative z-10 flex flex-1 flex-col justify-end">
-        <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
-          <div className="flex flex-col items-center text-center">
-            <p className="console-rise font-display text-[clamp(2.35rem,11vw,3.75rem)] leading-none font-semibold tracking-[0.08em] text-ivory uppercase">
-              Lumoedge
-            </p>
-            <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
-              powered by lumoedge.
-            </p>
-          </div>
+            <div className="console-rise-delay-2 mt-8 grid w-full grid-cols-4 gap-1 sm:mt-10">
+              {ACTIONS.map((action) => {
+                const Icon = ICONS[action.id];
+                const isPressed = pressed === action.id;
+                return (
+                  <button
+                    key={action.id}
+                    type="button"
+                    onClick={() => onAction(action.id)}
+                    className={`group flex flex-col items-center gap-2 px-1 py-2 text-ivory transition-[transform,color] duration-200 hover:text-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
+                      isPressed || (action.id === "start" && eaRunning)
+                        ? "scale-95 text-signal"
+                        : ""
+                    }`}
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center">
+                      <Icon className="h-5 w-5" />
+                    </span>
+                    <span className="text-[0.62rem] font-semibold tracking-[0.16em]">
+                      {action.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="console-rise-delay-2 mt-8 grid w-full grid-cols-4 gap-1 sm:mt-10">
-            {ACTIONS.map((action) => {
-              const Icon = ICONS[action.id];
-              const isPressed = pressed === action.id;
-              return (
-                <button
-                  key={action.id}
-                  type="button"
-                  onClick={() => onAction(action.id)}
-                  className={`group flex flex-col items-center gap-2 px-1 py-2 text-ivory transition-[transform,color] duration-200 hover:text-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
-                    isPressed ? "scale-95 text-signal" : ""
-                  }`}
-                >
-                  <span className="flex h-9 w-9 items-center justify-center">
-                    <Icon className="h-5 w-5" />
+            <div className="console-rise-delay-3 mt-5 sm:mt-6">
+              <button
+                type="button"
+                onClick={() =>
+                  flash(
+                    "add",
+                    "Host flow stubbed — connect a robot key when auth is live.",
+                  )
+                }
+                className={`console-cta relative flex w-full items-center gap-4 overflow-hidden rounded-full px-5 py-4 text-left transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
+                  pressed === "add" ? "scale-[0.99]" : ""
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className="console-cta-sheen pointer-events-none absolute inset-0"
+                />
+                <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center text-2xl font-light text-ivory">
+                  +
+                </span>
+                <span className="relative z-10 flex min-w-0 flex-col">
+                  <span className="text-sm font-bold tracking-[0.14em] text-ivory uppercase sm:text-[0.95rem]">
+                    Add robot
                   </span>
-                  <span className="text-[0.62rem] font-semibold tracking-[0.16em]">
-                    {action.label}
+                  <span className="mt-0.5 text-[0.65rem] font-medium tracking-[0.18em] text-white/80 uppercase">
+                    Host robot key
                   </span>
-                </button>
-              );
-            })}
-          </div>
+                </span>
+              </button>
+            </div>
 
-          <div className="console-rise-delay-3 mt-5 sm:mt-6">
-            <button
-              type="button"
-              onClick={() =>
-                flash(
-                  "add",
-                  "Host flow stubbed — connect a robot key when auth is live.",
-                )
-              }
-              className={`console-cta relative flex w-full items-center gap-4 overflow-hidden rounded-full px-5 py-4 text-left transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
-                pressed === "add" ? "scale-[0.99]" : ""
+            <div
+              aria-live="polite"
+              className={`mx-auto mt-4 flex min-h-10 max-w-md items-center justify-center px-2 transition-opacity duration-300 ${
+                status ? "opacity-100" : "opacity-0"
               }`}
             >
-              <span
-                aria-hidden
-                className="console-cta-sheen pointer-events-none absolute inset-0"
-              />
-              <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center text-2xl font-light text-ivory">
-                +
-              </span>
-              <span className="relative z-10 flex min-w-0 flex-col">
-                <span className="text-sm font-bold tracking-[0.14em] text-ivory uppercase sm:text-[0.95rem]">
-                  Add robot
-                </span>
-                <span className="mt-0.5 text-[0.65rem] font-medium tracking-[0.18em] text-white/80 uppercase">
-                  Host robot key
-                </span>
-              </span>
-            </button>
-          </div>
+              <p className="text-center text-xs tracking-wide text-mist">
+                {status ?? "\u00a0"}
+              </p>
+            </div>
 
-          <div
-            aria-live="polite"
-            className={`mx-auto mt-4 flex min-h-10 max-w-md items-center justify-center px-2 transition-opacity duration-300 ${
-              status ? "opacity-100" : "opacity-0"
-            }`}
-          >
-            <p className="text-center text-xs tracking-wide text-mist">
-              {status ?? "\u00a0"}
-            </p>
-          </div>
+            <ConsoleBottomNav
+              active="home"
+              onHome={() => setView("home")}
+              onMetatrader={() => setView("metatrader")}
+              onSettings={() => setView("settings")}
+            />
+          </section>
+        </main>
+      </div>
+    );
 
-          <ConsoleBottomNav
-            active="home"
-            onHome={() => setView("home")}
-            onMetatrader={() => setView("metatrader")}
-            onSettings={() => setView("settings")}
-          />
-        </section>
-      </main>
-    </div>
+  return (
+    <>
+      {shell}
+      {eaRunning && !eaMenuOpen ? (
+        <EaControlBubble onOpen={() => setEaMenuOpen(true)} />
+      ) : null}
+      {eaMenuOpen ? (
+        <EaControlMenu
+          tradesRunning={tradesRunning}
+          logLines={eaLog}
+          onClose={() => setEaMenuOpen(false)}
+          onScript={() => {
+            setEaLog([
+              "Script attached (stub).",
+              "Host key pending — local preview only.",
+              "Ready for trade signals.",
+            ]);
+            setStatus("Script controls stubbed for this preview.");
+          }}
+          onTradesRunning={() => {
+            setTradesRunning((count) => (count > 0 ? count : 2));
+            setEaLog([
+              "Trades running (stub).",
+              "Open trades: 2 / watchlist active.",
+              "No live broker fill in this preview.",
+            ]);
+            setStatus("Trades running — preview counters only.");
+          }}
+          onStopEa={stopEa}
+        />
+      ) : null}
+    </>
   );
 }
