@@ -214,15 +214,18 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<"allow" | "allowed">("allow");
   const [query, setQuery] = useState("");
   const [allowed, setAllowed] = useState<AllowedSymbol[]>([]);
-  const [selected, setSelected] = useState<(typeof ALLOW_SYMBOLS)[number] | null>(
-    null,
-  );
+  const [selected, setSelected] = useState<{
+    symbol: string;
+    name: string;
+  } | null>(null);
   const [lotsize, setLotsize] = useState("0.01");
   const [trades, setTrades] = useState("1");
   const [formError, setFormError] = useState<string | null>(null);
   const lotInputRef = useRef<HTMLInputElement>(null);
 
-  const normalizedQuery = query.trim().toLowerCase();
+  const typedSymbol = query.trim();
+  const normalizedQuery = typedSymbol.toLowerCase();
+  const showSearchSave = typedSymbol.length > 0;
 
   const allowList = ALLOW_SYMBOLS.filter(
     (row) => !allowed.some((item) => item.symbol === row.symbol),
@@ -242,7 +245,7 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     );
   });
 
-  function selectSymbol(row: (typeof ALLOW_SYMBOLS)[number]) {
+  function selectSymbol(row: { symbol: string; name: string }) {
     setSelected(row);
     setLotsize("0.01");
     setTrades("1");
@@ -307,6 +310,7 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     ]);
     setSelected(null);
     setFormError(null);
+    setQuery("");
     setTab("allowed");
   }
 
@@ -315,11 +319,31 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     if (selected?.symbol === symbol) cancelDraft();
   }
 
-  function trySelectFromSearch() {
-    const match = allowList.find(
-      (row) => row.symbol.toLowerCase() === normalizedQuery.replace(/\.mic$/i, ""),
+  function beginSaveTypedSymbol() {
+    const raw = typedSymbol;
+    if (!raw) return;
+
+    const exactAllowed = allowed.find(
+      (item) => item.symbol.toLowerCase() === normalizedQuery,
     );
-    if (match) selectSymbol(match);
+    if (exactAllowed) {
+      setTab("allowed");
+      return;
+    }
+
+    const catalogMatch = ALLOW_SYMBOLS.find(
+      (row) => row.symbol.toLowerCase() === normalizedQuery,
+    );
+    if (catalogMatch) {
+      selectSymbol(catalogMatch);
+      return;
+    }
+
+    // Custom / edited symbol (e.g. Xauusd.cent) → configure modal then Allowed
+    selectSymbol({
+      symbol: raw.toUpperCase(),
+      name: "Custom symbol",
+    });
   }
 
   return (
@@ -375,22 +399,56 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
           </button>
         </div>
 
-        <label className="mt-4 block">
-          <span className="sr-only">Search symbols</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                trySelectFromSearch();
-              }
-            }}
-            placeholder="Type or edit a symbol, e.g. XAUUSD.mic"
-            className="w-full rounded-full border border-line bg-[#151a22] px-5 py-3.5 text-sm text-ivory outline-none placeholder:text-fog/80 focus:border-signal/45"
-          />
-        </label>
+        <div className="mt-4 flex items-center gap-2">
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">Search symbols</span>
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  beginSaveTypedSymbol();
+                }
+              }}
+              placeholder="Type or edit a symbol, e.g. XAUUSD.mic"
+              className={`w-full rounded-full border bg-[#151a22] py-3.5 text-sm text-ivory outline-none placeholder:text-fog/80 focus:border-signal/45 ${
+                showSearchSave ? "border-signal/55 pl-5 pr-14" : "border-line px-5"
+              }`}
+            />
+            {showSearchSave ? (
+              <button
+                type="button"
+                onClick={beginSaveTypedSymbol}
+                aria-label="Save symbol"
+                className="absolute top-1/2 right-2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-ivory transition-colors hover:bg-white/10"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden
+                >
+                  <path d="M5 12.5 10 17.5 19 7.5" />
+                </svg>
+              </button>
+            ) : null}
+          </label>
+          {showSearchSave ? (
+            <button
+              type="button"
+              onClick={beginSaveTypedSymbol}
+              className="console-cta shrink-0 rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.14em] text-ivory uppercase"
+            >
+              Save
+            </button>
+          ) : null}
+        </div>
 
         <div className="mt-6 grid grid-cols-2 items-start gap-3 sm:gap-6">
           <section
