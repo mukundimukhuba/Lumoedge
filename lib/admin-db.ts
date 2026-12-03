@@ -366,6 +366,44 @@ export async function persistAdminState(
   return fetchAdminState(supabase);
 }
 
+function escapeIlikeExact(value: string) {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+/** Case-insensitive email match; normalizes stored email to lowercase. */
+async function findSubscriberRowByEmail(
+  supabase: SupabaseClient,
+  email: string,
+): Promise<SubscriberRow | null> {
+  const needle = email.trim().toLowerCase();
+  if (!needle) return null;
+
+  const { data: exact, error: exactError } = await supabase
+    .from("le_subscribers")
+    .select("*")
+    .eq("email", needle)
+    .maybeSingle();
+  throwIfError(exactError, "find subscriber exact");
+  if (exact) return exact as SubscriberRow;
+
+  const { data: rows, error } = await supabase
+    .from("le_subscribers")
+    .select("*")
+    .ilike("email", escapeIlikeExact(needle))
+    .limit(5);
+  throwIfError(error, "find subscriber ilike");
+  const matches = ((rows ?? []) as SubscriberRow[]).filter(
+    (row) => row.email.trim().toLowerCase() === needle,
+  );
+  if (matches.length === 0) return null;
+  // Prefer approved if duplicates exist from casing drift.
+  return (
+    matches.find((row) => row.status === "approved") ??
+    matches.find((row) => row.status === "pending") ??
+    matches[0]
+  );
+}
+
 export async function upsertAccessRequestDb(input: {
   name: string;
   email: string;
@@ -374,28 +412,29 @@ export async function upsertAccessRequestDb(input: {
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
 
-  const { data: existing, error: findError } = await supabase
-    .from("le_subscribers")
-    .select("*")
-    .eq("email", email)
-    .maybeSingle();
-  throwIfError(findError, "find subscriber");
+  const existing = await findSubscriberRowByEmail(supabase, email);
 
   if (existing) {
-    const row = existing as SubscriberRow;
+    const row = existing;
     if (row.status === "approved") {
-      const next = {
-        ...row,
-        name: name || row.name,
-        email,
-      };
       const { data, error } = await supabase
         .from("le_subscribers")
-        .update({ name: next.name, email: next.email })
+        .update({ name: name || row.name, email })
         .eq("id", row.id)
         .select("*")
         .single();
       throwIfError(error, "update approved subscriber");
+      return mapSubscriber(data as SubscriberRow);
+    }
+    // Keep declined as declined until admin reactivates — only refresh identity.
+    if (row.status === "declined") {
+      const { data, error } = await supabase
+        .from("le_subscribers")
+        .update({ name: name || row.name, email })
+        .eq("id", row.id)
+        .select("*")
+        .single();
+      throwIfError(error, "refresh declined subscriber");
       return mapSubscriber(data as SubscriberRow);
     }
     const { data, error } = await supabase
@@ -434,15 +473,46 @@ export async function findSubscriberByEmailDb(
   email: string,
 ): Promise<Subscriber | null> {
   const supabase = createAdminClient();
-  const needle = email.trim().toLowerCase();
-  if (!needle) return null;
+  const row = await findSubscriberRowByEmail(supabase, email);
+  return row ? mapSubscriber(row) : null;
+}
+
+export async function updateSubscriberStatusDb(input: {
+  id: string;
+  status: Subscriber["status"];
+}): Promise<Subscriber> {
+  const supabase = createAdminClient();
+  const approvedAt =
+    input.status === "approved" ? new Date().toISOString() : undefined;
+  const patch: Record<string, string> = { status: input.status };
+  if (approvedAt) patch.approved_at = approvedAt;
   const { data, error } = await supabase
     .from("le_subscribers")
+    .update(patch)
+    .eq("id", input.id)
     .select("*")
-    .eq("email", needle)
-    .maybeSingle();
-  throwIfError(error, "find subscriber");
-  return data ? mapSubscriber(data as SubscriberRow) : null;
+    .single();
+  throwIfError(error, "update subscriber status");
+  return mapSubscriber(data as SubscriberRow);
+}
+
+export async function deleteSubscriberDb(id: string): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.from("le_subscribers").delete().eq("id", id);
+  throwIfError(error, "delete subscriber");
+}
+
+export async function clearAllSubscribersDb(): Promise<number> {
+  const supabase = createAdminClient();
+  const { data: rows, error: listError } = await supabase
+    .from("le_subscribers")
+    .select("id");
+  throwIfError(listError, "list subscribers");
+  const ids = ((rows ?? []) as { id: string }[]).map((row) => row.id);
+  if (ids.length === 0) return 0;
+  const { error } = await supabase.from("le_subscribers").delete().in("id", ids);
+  throwIfError(error, "clear subscribers");
+  return ids.length;
 }
 
 export async function findActiveKeysForEmailDb(

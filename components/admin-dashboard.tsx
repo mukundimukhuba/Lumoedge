@@ -23,8 +23,11 @@ import {
   type SubscriberStatus,
 } from "@/lib/admin-store";
 import {
+  remoteClearSubscribers,
+  remoteDeleteSubscriber,
   remoteLoadAdminState,
   remoteSaveAdminState,
+  remoteUpdateSubscriberStatus,
   type BackendMode,
 } from "@/lib/remote-admin";
 
@@ -106,7 +109,26 @@ function useAdminState() {
     });
   }
 
-  return { state, hydrated, update, backend, saveError };
+  function patchLocalSubscribers(
+    mutator: (subscribers: AdminState["subscribers"]) => AdminState["subscribers"],
+  ) {
+    setState((current) => {
+      if (!current) return current;
+      const next = { ...current, subscribers: mutator(current.subscribers) };
+      saveAdminState(next);
+      return next;
+    });
+  }
+
+  return {
+    state,
+    hydrated,
+    update,
+    backend,
+    saveError,
+    setSaveError,
+    patchLocalSubscribers,
+  };
 }
 
 function StatCard({
@@ -296,9 +318,15 @@ function MentorsPanel({
 function SubscriptionPanel({
   state,
   onStatus,
+  onRemove,
+  onClearAll,
+  busy,
 }: {
   state: AdminState;
   onStatus: (id: string, status: SubscriberStatus) => void;
+  onRemove: (id: string) => void;
+  onClearAll: () => void;
+  busy: boolean;
 }) {
   const [filter, setFilter] = useState<SubscriberStatus | "all">("all");
   const [query, setQuery] = useState("");
@@ -322,8 +350,8 @@ function SubscriptionPanel({
         Subscription
       </h1>
       <p className="mt-2 text-sm text-fog">
-        People requesting or holding app access — approve, decline, or
-        reactivate.
+        People requesting or holding app access — approve, decline, remove, or
+        reactivate. Status writes go to Supabase (`le_subscribers`).
       </p>
       <label className="mt-5 block">
         <span className="sr-only">Search subscriptions</span>
@@ -334,9 +362,27 @@ function SubscriptionPanel({
           className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
         />
       </label>
-      <p className="mt-4 text-sm font-semibold text-edge">
-        {approvedCount} approved
-      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <p className="text-sm font-semibold text-edge">
+          {approvedCount} approved · {state.subscribers.length} total
+        </p>
+        <button
+          type="button"
+          disabled={busy || state.subscribers.length === 0}
+          onClick={() => {
+            if (
+              window.confirm(
+                `Remove all ${state.subscribers.length} subscription rows?`,
+              )
+            ) {
+              onClearAll();
+            }
+          }}
+          className="rounded-full border border-signal/50 px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-signal uppercase disabled:opacity-35"
+        >
+          Clear all
+        </button>
+      </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {(["all", "pending", "approved", "declined"] as const).map((tab) => (
           <button
@@ -387,8 +433,9 @@ function SubscriptionPanel({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => onStatus(subscriber.id, "pending")}
-                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
                       subscriber.status === "pending"
                         ? "border-signal text-signal"
                         : "border-line text-mist hover:border-mist/50"
@@ -398,8 +445,9 @@ function SubscriptionPanel({
                   </button>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => onStatus(subscriber.id, "approved")}
-                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
                       subscriber.status === "approved"
                         ? "border-signal text-signal"
                         : "border-line text-mist hover:border-mist/50"
@@ -409,7 +457,7 @@ function SubscriptionPanel({
                   </button>
                   <button
                     type="button"
-                    disabled={subscriber.status !== "declined"}
+                    disabled={busy || subscriber.status !== "declined"}
                     onClick={() => onStatus(subscriber.id, "approved")}
                     className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
                       subscriber.status === "declined"
@@ -421,14 +469,23 @@ function SubscriptionPanel({
                   </button>
                   <button
                     type="button"
+                    disabled={busy}
                     onClick={() => onStatus(subscriber.id, "declined")}
-                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
                       subscriber.status === "declined"
                         ? "border-signal text-signal"
                         : "border-line text-mist hover:border-mist/50"
                     }`}
                   >
                     Decline
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onRemove(subscriber.id)}
+                    className="rounded-full border border-signal/40 px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-signal uppercase disabled:opacity-35"
+                  >
+                    Remove
                   </button>
                 </div>
               </li>
@@ -1116,9 +1173,18 @@ function AddSignalPanel({
 }
 
 export function AdminDashboard() {
-  const { state, hydrated, update, backend, saveError } = useAdminState();
+  const {
+    state,
+    hydrated,
+    update,
+    backend,
+    saveError,
+    setSaveError,
+    patchLocalSubscribers,
+  } = useAdminState();
   const [nav, setNav] = useState<NavId>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [subBusy, setSubBusy] = useState(false);
 
   if (!hydrated || !state) {
     return (
@@ -1228,12 +1294,13 @@ export function AdminDashboard() {
           {nav === "subscription" ? (
             <SubscriptionPanel
               state={state}
+              busy={subBusy}
               onStatus={(id, status) => {
                 const approvedAt =
                   status === "approved" ? new Date().toISOString() : null;
-                update((current) => ({
-                  ...current,
-                  subscribers: current.subscribers.map((subscriber) =>
+                // Optimistic UI, then dedicated Supabase row update (not full-state PUT).
+                patchLocalSubscribers((subscribers) =>
+                  subscribers.map((subscriber) =>
                     subscriber.id === id
                       ? {
                           ...subscriber,
@@ -1242,7 +1309,57 @@ export function AdminDashboard() {
                         }
                       : subscriber,
                   ),
-                }));
+                );
+                if (backend !== "supabase") return;
+                setSubBusy(true);
+                void remoteUpdateSubscriberStatus({ id, status }).then(
+                  (result) => {
+                    setSubBusy(false);
+                    if (!result.ok || !result.subscriber) {
+                      setSaveError(
+                        result.error ?? "Could not update subscription status",
+                      );
+                      return;
+                    }
+                    setSaveError(null);
+                    patchLocalSubscribers((subscribers) =>
+                      subscribers.map((subscriber) =>
+                        subscriber.id === id ? result.subscriber! : subscriber,
+                      ),
+                    );
+                  },
+                );
+              }}
+              onRemove={(id) => {
+                if (!window.confirm("Remove this subscription row?")) return;
+                patchLocalSubscribers((subscribers) =>
+                  subscribers.filter((subscriber) => subscriber.id !== id),
+                );
+                if (backend !== "supabase") return;
+                setSubBusy(true);
+                void remoteDeleteSubscriber(id).then((result) => {
+                  setSubBusy(false);
+                  if (!result.ok) {
+                    setSaveError(result.error ?? "Could not remove subscriber");
+                  } else {
+                    setSaveError(null);
+                  }
+                });
+              }}
+              onClearAll={() => {
+                patchLocalSubscribers(() => []);
+                if (backend !== "supabase") return;
+                setSubBusy(true);
+                void remoteClearSubscribers().then((result) => {
+                  setSubBusy(false);
+                  if (!result.ok) {
+                    setSaveError(
+                      result.error ?? "Could not clear subscriptions",
+                    );
+                  } else {
+                    setSaveError(null);
+                  }
+                });
               }}
             />
           ) : null}

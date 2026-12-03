@@ -106,17 +106,120 @@ export async function remoteUpsertAccessRequest(input: {
 
 export async function remoteFindSubscriber(
   email: string,
-): Promise<Subscriber | null> {
-  const response = await fetch(
-    `/api/access/status?email=${encodeURIComponent(email)}`,
-    { cache: "no-store" },
-  );
-  const payload = await parseJson<{
-    ok: boolean;
-    subscriber?: Subscriber | null;
-  }>(response);
-  if (!response.ok || !payload.ok) return null;
-  return payload.subscriber ?? null;
+): Promise<{
+  ok: boolean;
+  subscriber: Subscriber | null;
+  error?: string;
+}> {
+  try {
+    const response = await fetch(
+      `/api/access/status?email=${encodeURIComponent(email)}`,
+      { cache: "no-store" },
+    );
+    const payload = await parseJson<{
+      ok: boolean;
+      subscriber?: Subscriber | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        subscriber: null,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, subscriber: payload.subscriber ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      subscriber: null,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteUpdateSubscriberStatus(input: {
+  id: string;
+  status: Subscriber["status"];
+}): Promise<{ ok: boolean; subscriber?: Subscriber; error?: string }> {
+  try {
+    const response = await fetch("/api/admin/subscribers", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      subscriber?: Subscriber;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.subscriber) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, subscriber: payload.subscriber };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteDeleteSubscriber(
+  id: string,
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const response = await fetch("/api/admin/subscribers", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id }),
+    });
+    const payload = await parseJson<{ ok: boolean; error?: string }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteClearSubscribers(): Promise<{
+  ok: boolean;
+  removed?: number;
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/admin/subscribers?all=1", {
+      method: "DELETE",
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      removed?: number;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, removed: payload.removed ?? 0 };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
 }
 
 export async function remoteKeysForEmail(email: string): Promise<

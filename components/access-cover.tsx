@@ -111,16 +111,18 @@ export function AccessCover() {
           }
         }
         if (session.email) {
-          const remoteSub = await remoteFindSubscriber(session.email);
-          const subscriber =
-            remoteSub ?? findSubscriberByEmail(session.email);
+          const remote = await remoteFindSubscriber(session.email);
           if (cancelled) return;
+          // Prefer Supabase only — do not trust localStorage for approval status.
+          const subscriber = remote.ok
+            ? remote.subscriber
+            : findSubscriberByEmail(session.email);
           setSubscriptionStatus(subscriber?.status ?? null);
           if (subscriber?.status === "approved") {
             await goToLicense(session.email);
           } else if (subscriber) {
             setStep("waiting");
-          } else {
+          } else if (remote.ok) {
             const created = await remoteUpsertAccessRequest({
               name: session.name || "Applicant",
               email: session.email,
@@ -131,8 +133,11 @@ export function AccessCover() {
                 email: session.email,
               });
             }
-            setSubscriptionStatus("pending");
+            setSubscriptionStatus(created.subscriber?.status ?? "pending");
             setStep("waiting");
+          } else {
+            setStep("waiting");
+            setSubscriptionStatus("pending");
           }
         }
         if (!cancelled) setHydrated(true);
@@ -153,10 +158,11 @@ export function AccessCover() {
     let cancelled = false;
 
     async function syncApproval() {
-      const remoteSub = await remoteFindSubscriber(emailValue);
-      const subscriber = remoteSub ?? findSubscriberByEmail(emailValue);
+      const remote = await remoteFindSubscriber(emailValue);
       if (cancelled) return;
-      const status = subscriber?.status ?? null;
+      // Ignore transient API failures — keep polling Supabase, never localStorage.
+      if (!remote.ok) return;
+      const status = remote.subscriber?.status ?? null;
       setSubscriptionStatus(status);
       if (status === "approved") {
         await goToLicense(emailValue);
@@ -166,7 +172,7 @@ export function AccessCover() {
     void syncApproval();
     const poll = window.setInterval(() => {
       void syncApproval();
-    }, 1500);
+    }, 1200);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
