@@ -2010,7 +2010,8 @@ function EaControlBubble({
         <img
           src={logoUrl}
           alt=""
-          className="absolute inset-0 h-full w-full bg-white object-contain p-2"
+          className="absolute inset-0 h-full w-full object-cover"
+          draggable={false}
         />
       ) : (
         <Image
@@ -2102,13 +2103,13 @@ function EaControlMenu({
         </button>
 
         <div className="flex flex-col items-center text-center">
-          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-white/20">
+          <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-full border border-white/20 bg-ink-elevated">
             {logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={logoUrl}
                 alt=""
-                className="h-full w-full object-cover"
+                className="absolute inset-0 h-full w-full object-cover"
               />
             ) : (
               <Image
@@ -2401,6 +2402,24 @@ export function RobotConsole() {
         <main className="relative z-10 flex flex-1 flex-col justify-end">
           <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
             <div className="flex flex-col items-center text-center">
+              {hostedEa ? (
+                <button
+                  type="button"
+                  onClick={onBrandLogoTripleTap}
+                  aria-label={`${consoleTitle} logo`}
+                  className="console-rise relative mb-4 h-24 w-24 overflow-hidden rounded-full border border-white/25 bg-ink-elevated sm:h-28 sm:w-28"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={
+                      hostedEa.imageDataUrl ||
+                      "/media/lumoedge-logo-robot.png"
+                    }
+                    alt=""
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={onBrandLogoTripleTap}

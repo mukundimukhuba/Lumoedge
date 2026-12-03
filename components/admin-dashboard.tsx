@@ -562,12 +562,14 @@ function ManageEasPanel({
             />
           </label>
           {imageDataUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={imageDataUrl}
-              alt=""
-              className="mt-3 h-20 w-20 rounded-full object-cover"
-            />
+            <div className="relative mt-3 h-20 w-20 overflow-hidden rounded-full bg-ink">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageDataUrl}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </div>
           ) : null}
           <p className="mt-4 text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
             Symbols
@@ -622,12 +624,14 @@ function ManageEasPanel({
             >
               <div className="flex min-w-0 items-center gap-3">
                 {ea.imageDataUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={ea.imageDataUrl}
-                    alt=""
-                    className="h-12 w-12 rounded-full object-cover"
-                  />
+                  <div className="relative h-12 w-12 overflow-hidden rounded-full bg-ink">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={ea.imageDataUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  </div>
                 ) : (
                   <span className="flex h-12 w-12 items-center justify-center rounded-full border border-line text-xs text-fog">
                     EA
@@ -764,12 +768,14 @@ function LicenseKeysPanel({
             >
               <div className="flex min-w-0 items-center gap-3">
                 {ea?.imageDataUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={ea.imageDataUrl}
-                    alt=""
-                    className="h-10 w-10 rounded-full object-cover"
-                  />
+                  <div className="relative h-10 w-10 overflow-hidden rounded-full bg-ink">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={ea.imageDataUrl}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  </div>
                 ) : (
                   <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-[0.6rem] text-fog">
                     EA

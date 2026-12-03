@@ -256,7 +256,7 @@ function CoverStep({
           type="button"
           onClick={onLogoTripleTap}
           aria-label="Lumoedge logo"
-          className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-white sm:h-40 sm:w-40"
+          className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-ink-elevated sm:h-40 sm:w-40"
         >
           <Image
             src="/media/lumoedge-logo-robot.png"
@@ -419,7 +419,7 @@ function ActivatedStep({
           <img
             src={ea.imageDataUrl}
             alt=""
-            className="h-full w-full object-cover"
+            className="absolute inset-0 h-full w-full object-cover"
           />
         ) : (
           <Image
@@ -427,7 +427,7 @@ function ActivatedStep({
             alt=""
             fill
             sizes="160px"
-            className="object-cover"
+            className="object-cover object-center"
           />
         )}
       </div>
