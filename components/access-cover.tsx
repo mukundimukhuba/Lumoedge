@@ -414,12 +414,9 @@ export function AccessCover() {
       />
 
       <header className="relative z-10 flex items-center justify-between px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-3 sm:px-10">
-        <Link
-          href="/"
-          className="font-display text-sm font-semibold tracking-[0.18em] text-ivory/80 uppercase"
-        >
+        <span className="font-display text-sm font-semibold tracking-[0.18em] text-ivory/80 uppercase">
           Lumoedge
-        </Link>
+        </span>
         {step !== "signin" ? (
           <button
             type="button"
@@ -428,10 +425,6 @@ export function AccessCover() {
               setInfo(null);
               if (step === "activated") {
                 setStep("license");
-                return;
-              }
-              if (step === "license" || step === "waiting") {
-                setStep("signin");
                 return;
               }
               setStep("signin");

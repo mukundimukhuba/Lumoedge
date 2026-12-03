@@ -10,7 +10,7 @@ export async function GET(request: Request) {
   const { url: supabaseUrl, anonKey, isConfigured } = getSupabasePublicEnv();
 
   if (!code || !isConfigured) {
-    return NextResponse.redirect(new URL("/sign-in", url.origin));
+    return NextResponse.redirect(new URL("/", url.origin));
   }
 
   const redirect = NextResponse.redirect(new URL(next, url.origin));
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
   const { error } = await supabase.auth.exchangeCodeForSession(code);
   if (error) {
     return NextResponse.redirect(
-      new URL("/sign-in?error=auth_callback", url.origin),
+      new URL("/?error=auth_callback", url.origin),
     );
   }
   return redirect;

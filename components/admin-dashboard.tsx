@@ -1298,7 +1298,7 @@ function AdminUnlockGate({
           href="/sign-in"
           className="mt-5 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
         >
-          ← Back
+          ← Back to cover
         </Link>
       </div>
     </div>
@@ -1326,7 +1326,15 @@ export function AdminDashboard() {
   const [mentorBusy, setMentorBusy] = useState(false);
 
   useEffect(() => {
-    if (loadAdminSecret().startsWith("leadmin.v1.")) setUnlocked(true);
+    const token = loadAdminSecret();
+    // Only short-lived tokens from /api/admin/login unlock — never raw secrets
+    // or leftover session values from older builds.
+    if (token.startsWith("leadmin.v1.")) {
+      setUnlocked(true);
+      return;
+    }
+    if (token) clearAdminSecret();
+    setUnlocked(false);
   }, []);
 
   useEffect(() => {
@@ -1456,17 +1464,13 @@ export function AdminDashboard() {
               clearAdminSecret();
               setUnlocked(false);
               setUnlockError(null);
+              // Hard navigate so we leave the admin shell and land on cover auth.
+              window.location.assign("/sign-in");
             }}
             className="mt-6 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
           >
-            Lock admin
+            Logout
           </button>
-          <Link
-            href="/app"
-            className="mt-3 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
-          >
-            ← Back to console
-          </Link>
         </aside>
 
         {sidebarOpen ? (

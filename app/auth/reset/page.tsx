@@ -36,7 +36,7 @@ export default function ResetPasswordPage() {
         return;
       }
       setDone(true);
-      window.setTimeout(() => router.replace("/sign-in"), 1200);
+      window.setTimeout(() => router.replace("/"), 1200);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update password.");
       setBusy(false);
@@ -93,7 +93,7 @@ export default function ResetPasswordPage() {
           </form>
         )}
         <Link
-          href="/sign-in"
+          href="/"
           className="mt-5 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
         >
           ← Back to sign in

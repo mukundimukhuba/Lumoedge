@@ -7,6 +7,7 @@ export const metadata: Metadata = {
     "Sign in or create a Lumoedge account, wait for Mentors approval, then enter a license key.",
 };
 
+/** Cover login / registration surface. */
 export default function AccessPage() {
   return <AccessCover />;
 }
