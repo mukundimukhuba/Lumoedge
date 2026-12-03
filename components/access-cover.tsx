@@ -1,0 +1,424 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import {
+  findActiveKeyByCode,
+  findActiveKeysForEmail,
+  findEaById,
+  loadAccessSession,
+  normalizeEmail,
+  saveAccessSession,
+  type AccessSession,
+} from "@/lib/access-store";
+import type { LicenseKey, ManagedEa } from "@/lib/admin-store";
+
+type Step = "cover" | "license" | "activated";
+
+export function AccessCover() {
+  const router = useRouter();
+  const [step, setStep] = useState<Step>("cover");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [licenseInput, setLicenseInput] = useState("");
+  const [matchedKeys, setMatchedKeys] = useState<
+    { key: LicenseKey; eaName: string }[]
+  >([]);
+  const [selectedKey, setSelectedKey] = useState<LicenseKey | null>(null);
+  const [activatedEa, setActivatedEa] = useState<ManagedEa | null>(null);
+  const [activatedCode, setActivatedCode] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+
+  function keysForEmail(emailValue: string) {
+    return findActiveKeysForEmail(emailValue).map((key) => ({
+      key,
+      eaName: findEaById(key.eaId)?.name ?? "EA",
+    }));
+  }
+
+  useEffect(() => {
+    const boot = window.setTimeout(() => {
+      const session = loadAccessSession();
+      if (session.name) setName(session.name);
+      if (session.email) setEmail(session.email);
+      if (session.activatedAt && session.eaId) {
+        const ea = findEaById(session.eaId);
+        if (ea) {
+          setActivatedEa(ea);
+          setActivatedCode(session.licenseCode);
+          setStep("activated");
+        }
+      } else if (session.email) {
+        setMatchedKeys(keysForEmail(session.email));
+        setStep("license");
+      }
+      setHydrated(true);
+    }, 0);
+    return () => window.clearTimeout(boot);
+  }, []);
+
+  function persistPartial(partial: Partial<AccessSession>) {
+    const current = loadAccessSession();
+    saveAccessSession({ ...current, ...partial });
+  }
+
+  function onCoverSubmit(event: FormEvent) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedEmail = normalizeEmail(email);
+    if (!trimmedName || !trimmedEmail) {
+      setError("Name and email are required.");
+      return;
+    }
+    if (!trimmedEmail.includes("@")) {
+      setError("Enter a valid email.");
+      return;
+    }
+    setError(null);
+    persistPartial({
+      name: trimmedName,
+      email: trimmedEmail,
+      licenseKeyId: null,
+      licenseCode: null,
+      eaId: null,
+      activatedAt: null,
+    });
+    setMatchedKeys(keysForEmail(trimmedEmail));
+    setSelectedKey(null);
+    setLicenseInput("");
+    setStep("license");
+  }
+
+  function activateKey(key: LicenseKey) {
+    const ea = findEaById(key.eaId);
+    if (!ea) {
+      setError("That license’s EA is missing from admin Manage EAs.");
+      return;
+    }
+    setError(null);
+    setSelectedKey(key);
+    setActivatedEa(ea);
+    setActivatedCode(key.code);
+    persistPartial({
+      licenseKeyId: key.id,
+      licenseCode: key.code,
+      eaId: ea.id,
+      activatedAt: new Date().toISOString(),
+    });
+    setStep("activated");
+  }
+
+  function onLicenseSubmit(event: FormEvent) {
+    event.preventDefault();
+    const typed = licenseInput.trim();
+    if (!typed) {
+      setError("Enter a license key.");
+      return;
+    }
+    const key = findActiveKeyByCode(typed);
+    if (!key) {
+      setError("No active license key matches that code.");
+      return;
+    }
+    const sessionEmail = normalizeEmail(email);
+    if (
+      sessionEmail &&
+      normalizeEmail(key.holderEmail) &&
+      normalizeEmail(key.holderEmail) !== sessionEmail
+    ) {
+      setError("That key belongs to a different email.");
+      return;
+    }
+    activateKey(key);
+  }
+
+  if (!hydrated) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-ink text-fog">
+        Loading…
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(70% 50% at 50% 0%, rgba(255,106,42,0.14), transparent 55%), radial-gradient(50% 40% at 80% 90%, rgba(111,214,176,0.1), transparent 50%), linear-gradient(180deg, #06080c, #0b1117 55%, #06080c)",
+        }}
+      />
+
+      <header className="relative z-10 flex items-center justify-between px-6 pt-[max(1.25rem,env(safe-area-inset-top))] pb-3 sm:px-10">
+        <Link
+          href="/"
+          className="font-display text-sm font-semibold tracking-[0.18em] text-ivory/80 uppercase"
+        >
+          Lumoedge
+        </Link>
+        {step !== "cover" ? (
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setStep(step === "activated" ? "license" : "cover");
+            }}
+            className="text-sm text-fog transition-colors hover:text-ivory"
+          >
+            Back
+          </button>
+        ) : null}
+      </header>
+
+      <main className="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col px-6 pb-16 sm:px-10">
+        {step === "cover" ? (
+          <CoverStep
+            name={name}
+            email={email}
+            error={error}
+            onNameChange={setName}
+            onEmailChange={setEmail}
+            onSubmit={onCoverSubmit}
+          />
+        ) : null}
+
+        {step === "license" ? (
+          <LicenseStep
+            email={email}
+            licenseInput={licenseInput}
+            matchedKeys={matchedKeys}
+            error={error}
+            onLicenseChange={setLicenseInput}
+            onSubmit={onLicenseSubmit}
+            onActivateMatched={activateKey}
+          />
+        ) : null}
+
+        {step === "activated" && activatedEa ? (
+          <ActivatedStep
+            ea={activatedEa}
+            licenseCode={activatedCode ?? selectedKey?.code ?? null}
+            onOpenConsole={() => router.push("/app")}
+          />
+        ) : null}
+      </main>
+    </div>
+  );
+}
+
+function CoverStep({
+  name,
+  email,
+  error,
+  onNameChange,
+  onEmailChange,
+  onSubmit,
+}: {
+  name: string;
+  email: string;
+  error: string | null;
+  onNameChange: (value: string) => void;
+  onEmailChange: (value: string) => void;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  return (
+    <div className="flex flex-1 flex-col">
+      <div className="flex flex-col items-center pt-6 text-center sm:pt-10">
+        <div className="relative h-36 w-36 overflow-hidden rounded-full border border-line bg-white sm:h-40 sm:w-40">
+          <Image
+            src="/media/lumoedge-logo-robot.png"
+            alt="Lumoedge"
+            fill
+            priority
+            sizes="160px"
+            className="object-cover object-center"
+          />
+        </div>
+        <p className="mt-8 font-display text-[clamp(1.35rem,5.5vw,1.85rem)] leading-snug font-semibold tracking-tight text-ivory">
+          get access to lumo edge today
+          <br />
+          start using our app
+        </p>
+      </div>
+
+      <form onSubmit={onSubmit} className="mt-10 space-y-4">
+        <label className="block text-left">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Name
+          </span>
+          <input
+            value={name}
+            onChange={(event) => onNameChange(event.target.value)}
+            autoComplete="name"
+            placeholder="Your name"
+            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3.5 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <label className="block text-left">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Email
+          </span>
+          <input
+            type="email"
+            value={email}
+            onChange={(event) => onEmailChange(event.target.value)}
+            autoComplete="email"
+            placeholder="you@email.com"
+            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3.5 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        {error ? <p className="text-sm text-signal">{error}</p> : null}
+        <button
+          type="submit"
+          className="console-cta mt-2 w-full rounded-full px-5 py-4 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+        >
+          access lumoedge app
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function LicenseStep({
+  email,
+  licenseInput,
+  matchedKeys,
+  error,
+  onLicenseChange,
+  onSubmit,
+  onActivateMatched,
+}: {
+  email: string;
+  licenseInput: string;
+  matchedKeys: { key: LicenseKey; eaName: string }[];
+  error: string | null;
+  onLicenseChange: (value: string) => void;
+  onSubmit: (event: FormEvent) => void;
+  onActivateMatched: (key: LicenseKey) => void;
+}) {
+  return (
+    <div className="flex flex-1 flex-col pt-4">
+      <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+        License
+      </p>
+      <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ivory">
+        Enter license key
+      </h1>
+      <p className="mt-3 text-sm leading-relaxed text-fog">
+        Use a key generated in the admin portal for{" "}
+        <span className="text-ivory">{email}</span>. Matching keys for this
+        email appear below.
+      </p>
+
+      {matchedKeys.length > 0 ? (
+        <ul className="mt-6 divide-y divide-line border-y border-line">
+          {matchedKeys.map(({ key, eaName }) => (
+              <li
+                key={key.id}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0">
+                  <p className="font-mono text-sm text-ivory">{key.code}</p>
+                  <p className="mt-1 text-xs text-fog">
+                    {eaName} · {key.holderName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onActivateMatched(key)}
+                  className="console-cta shrink-0 rounded-full px-4 py-2.5 text-[0.65rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+                >
+                  Activate EA
+                </button>
+              </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-6 border border-line bg-ink-elevated px-4 py-3 text-sm text-fog">
+          No admin keys found for this email yet. Paste a key below if you have
+          one.
+        </p>
+      )}
+
+      <form onSubmit={onSubmit} className="mt-8 space-y-4">
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            License key
+          </span>
+          <input
+            value={licenseInput}
+            onChange={(event) =>
+              onLicenseChange(event.target.value.toUpperCase())
+            }
+            placeholder="LE-····-····-····"
+            className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3.5 font-mono text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        {error ? <p className="text-sm text-signal">{error}</p> : null}
+        <button
+          type="submit"
+          className="w-full rounded-full border border-line px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-mist uppercase transition-colors hover:border-mist/50 hover:text-ivory"
+        >
+          Activate EA
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function ActivatedStep({
+  ea,
+  licenseCode,
+  onOpenConsole,
+}: {
+  ea: ManagedEa;
+  licenseCode: string | null;
+  onOpenConsole: () => void;
+}) {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center pt-6 text-center">
+      <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-edge uppercase">
+        EA activated
+      </p>
+      <div className="relative mt-6 h-40 w-40 overflow-hidden rounded-full border border-line bg-ink-elevated">
+        {ea.imageDataUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={ea.imageDataUrl}
+            alt=""
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <Image
+            src="/media/lumoedge-logo-robot.png"
+            alt=""
+            fill
+            sizes="160px"
+            className="object-cover"
+          />
+        )}
+      </div>
+      <h1 className="mt-6 font-display text-3xl font-semibold tracking-tight text-ivory">
+        {ea.name}
+      </h1>
+      {licenseCode ? (
+        <p className="mt-2 font-mono text-sm text-fog">{licenseCode}</p>
+      ) : null}
+      <p className="mt-4 max-w-sm text-sm text-fog">
+        License linked. Open the console to host and run this EA.
+      </p>
+      <button
+        type="button"
+        onClick={onOpenConsole}
+        className="console-cta mt-8 rounded-full px-6 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+      >
+        Open console
+      </button>
+    </div>
+  );
+}
