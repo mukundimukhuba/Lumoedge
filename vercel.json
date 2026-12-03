@@ -1,17 +1,7 @@
 {
-  "regions": ["cpt1"],
-  "outputDirectory": ".",
-  "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api?__path=$1" }
-  ],
-  "functions": {
-    "api/index.js": {
-      "memory": 128,
-      "maxDuration": 10
-    },
-    "api/[...path].js": {
-      "memory": 128,
-      "maxDuration": 10
-    }
-  }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "buildCommand": "npm run build",
+  "installCommand": "npm ci",
+  "regions": ["cpt1"]
 }
