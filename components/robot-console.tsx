@@ -1107,8 +1107,8 @@ function MetatraderPanel({
   }
 
   return (
-    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
-      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
+    <div className="console-panel relative z-10 flex h-dvh min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
+      <header className="flex shrink-0 items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
         <button
           type="button"
           onClick={goBackStep}
@@ -1130,171 +1130,178 @@ function MetatraderPanel({
         </span>
       </header>
 
-      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col px-5 pb-3 sm:px-8">
-        <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-fog uppercase">
-          Edges
-        </p>
-        <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
-          Connect broker
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-fog">
-          Search MetaQuotes companies (e.g. Exness (SC) Ltd), pick the numbered
-          MT5 server from your terminal, then connect · local catalog.
-        </p>
-        <p className="mt-3 text-sm font-medium text-edge">
-          {connected
-            ? `Connected · ${connected.server}`
-            : "MT5 bridge ready · 112ms"}
-        </p>
+      <div className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col px-5 sm:px-8">
+        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+          <p className="text-[0.65rem] font-semibold tracking-[0.22em] text-fog uppercase">
+            Edges
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
+            Connect broker
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-fog">
+            Search MetaQuotes companies (e.g. Exness (SC) Ltd), pick the
+            numbered MT5 server from your terminal, then connect · local
+            catalog.
+          </p>
+          <p className="mt-3 text-sm font-medium text-edge">
+            {connected
+              ? `Connected · ${connected.server}`
+              : "MT5 bridge ready · 112ms"}
+          </p>
 
-        {connected ? (
-          <div className="mt-8 border border-line bg-ink-elevated px-4 py-5">
-            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
-              Active link
-            </p>
-            <p className="mt-2 text-lg font-semibold text-ivory">
-              {connected.broker}
-            </p>
-            <p className="mt-1 font-mono text-sm text-fog">{connected.server}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setConnected(null);
-                setSelectedServer(null);
-                setSelectedBroker(null);
-              }}
-              className="mt-5 text-sm font-semibold tracking-[0.08em] text-signal uppercase"
-            >
-              Disconnect
-            </button>
-          </div>
-        ) : selectedBroker ? (
-          <div className="mt-6">
-            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
-              MT5 server · {selectedBroker.name}
-            </p>
-            <ul className="mt-3 divide-y divide-line border-y border-line">
-              {selectedBroker.servers.map((server) => {
-                const active = selectedServer === server;
-                return (
-                  <li key={server}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedServer(server)}
-                      className={`flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors ${
-                        active ? "text-signal" : "text-ivory hover:text-mist"
-                      }`}
-                    >
-                      <span className="font-mono text-sm">{server}</span>
-                      <span
-                        className={`h-4 w-4 rounded-full border ${
-                          active
-                            ? "border-signal bg-signal"
-                            : "border-line bg-transparent"
-                        }`}
-                      />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <button
-              type="button"
-              disabled={!selectedServer || connecting}
-              onClick={connectServer}
-              className="console-cta mt-6 w-full rounded-full px-5 py-3.5 text-sm font-bold tracking-[0.14em] text-ivory uppercase disabled:opacity-45"
-            >
-              {connecting ? "Connecting…" : "Connect"}
-            </button>
-          </div>
-        ) : (
-          <div className="mt-6">
-            <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
-              Broker
-            </p>
-            <label className="mt-2 flex items-center gap-3 rounded-xl border border-[color-mix(in_oklab,var(--cta-from)_75%,transparent)] bg-ink-elevated px-3 py-3">
-              <svg
-                viewBox="0 0 24 24"
-                className="h-4 w-4 shrink-0 text-[var(--cta-from)]"
-                fill="none"
-                aria-hidden
+          {connected ? (
+            <div className="mt-8 border border-line bg-ink-elevated px-4 py-5">
+              <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-mist uppercase">
+                Active link
+              </p>
+              <p className="mt-2 text-lg font-semibold text-ivory">
+                {connected.broker}
+              </p>
+              <p className="mt-1 font-mono text-sm text-fog">
+                {connected.server}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setConnected(null);
+                  setSelectedServer(null);
+                  setSelectedBroker(null);
+                }}
+                className="mt-5 text-sm font-semibold tracking-[0.08em] text-signal uppercase"
               >
-                <circle
-                  cx="11"
-                  cy="11"
-                  r="6.5"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                />
-                <path
-                  d="m16 16 3.5 3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span className="sr-only">Search brokers</span>
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search Exness, XM Global, Razor..."
-                className="w-full bg-transparent text-sm text-ivory outline-none placeholder:text-fog/80"
-              />
-            </label>
-
-            <ul className="mt-4 divide-y divide-line border-y border-line">
-              {brokers.length === 0 ? (
-                <li className="py-5 text-sm text-fog">No matching companies.</li>
-              ) : (
-                brokers.map((broker) => (
-                  <li key={broker.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedBroker(broker);
-                        setSelectedServer(null);
-                      }}
-                      className="flex w-full items-center gap-3 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
-                    >
-                      <span
-                        aria-hidden
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-ink"
-                        style={{ backgroundColor: broker.accent }}
+                Disconnect
+              </button>
+            </div>
+          ) : selectedBroker ? (
+            <div className="mt-6">
+              <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+                MT5 server · {selectedBroker.name}
+              </p>
+              <ul className="mt-3 divide-y divide-line border-y border-line">
+                {selectedBroker.servers.map((server) => {
+                  const active = selectedServer === server;
+                  return (
+                    <li key={server}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedServer(server)}
+                        className={`flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors ${
+                          active ? "text-signal" : "text-ivory hover:text-mist"
+                        }`}
                       >
-                        {broker.name.slice(0, 2).toUpperCase()}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-semibold text-ivory">
-                          {broker.name}
-                        </span>
-                        <span className="mt-0.5 block text-xs text-fog">
-                          {broker.region}
-                        </span>
-                      </span>
-                      <svg
-                        viewBox="0 0 24 24"
-                        className="h-4 w-4 shrink-0 text-fog"
-                        fill="none"
-                        aria-hidden
-                      >
-                        <path
-                          d="m9 6 6 6-6 6"
-                          stroke="currentColor"
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
+                        <span className="font-mono text-sm">{server}</span>
+                        <span
+                          className={`h-4 w-4 rounded-full border ${
+                            active
+                              ? "border-signal bg-signal"
+                              : "border-line bg-transparent"
+                          }`}
                         />
-                      </svg>
-                    </button>
-                  </li>
-                ))
-              )}
-            </ul>
-          </div>
-        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <button
+                type="button"
+                disabled={!selectedServer || connecting}
+                onClick={connectServer}
+                className="console-cta mt-6 w-full rounded-full px-5 py-3.5 text-sm font-bold tracking-[0.14em] text-ivory uppercase disabled:opacity-45"
+              >
+                {connecting ? "Connecting…" : "Connect"}
+              </button>
+            </div>
+          ) : (
+            <div className="mt-6">
+              <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+                Broker
+              </p>
+              <label className="mt-2 flex items-center gap-3 rounded-xl border border-[color-mix(in_oklab,var(--cta-from)_75%,transparent)] bg-ink-elevated px-3 py-3">
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0 text-[var(--cta-from)]"
+                  fill="none"
+                  aria-hidden
+                >
+                  <circle
+                    cx="11"
+                    cy="11"
+                    r="6.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                  />
+                  <path
+                    d="m16 16 3.5 3.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span className="sr-only">Search brokers</span>
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search Exness, XM Global, Razor..."
+                  className="w-full bg-transparent text-sm text-ivory outline-none placeholder:text-fog/80"
+                />
+              </label>
 
-        <div className="mt-auto">
+              <ul className="mt-4 divide-y divide-line border-y border-line">
+                {brokers.length === 0 ? (
+                  <li className="py-5 text-sm text-fog">
+                    No matching companies.
+                  </li>
+                ) : (
+                  brokers.map((broker) => (
+                    <li key={broker.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBroker(broker);
+                          setSelectedServer(null);
+                        }}
+                        className="flex w-full items-center gap-3 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
+                      >
+                        <span
+                          aria-hidden
+                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-ink"
+                          style={{ backgroundColor: broker.accent }}
+                        >
+                          {broker.name.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-semibold text-ivory">
+                            {broker.name}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-fog">
+                            {broker.region}
+                          </span>
+                        </span>
+                        <svg
+                          viewBox="0 0 24 24"
+                          className="h-4 w-4 shrink-0 text-fog"
+                          fill="none"
+                          aria-hidden
+                        >
+                          <path
+                            d="m9 6 6 6-6 6"
+                            stroke="currentColor"
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-line/60 bg-ink pt-1">
           <ConsoleBottomNav
             active="metatrader"
             onHome={onHome}
