@@ -9,18 +9,25 @@ import {
   findActiveKeysForEmail,
   findEaById,
   loadAccessSession,
+  loadActivatedEa,
   normalizeEmail,
   saveAccessSession,
   type AccessSession,
 } from "@/lib/access-store";
 import {
-  ADMIN_STORAGE_KEY,
   findSubscriberByEmail,
   upsertAccessRequest,
   type LicenseKey,
   type ManagedEa,
   type SubscriberStatus,
 } from "@/lib/admin-store";
+import {
+  remoteFindEa,
+  remoteFindSubscriber,
+  remoteKeyByCode,
+  remoteKeysForEmail,
+  remoteUpsertAccessRequest,
+} from "@/lib/remote-admin";
 
 type Step = "cover" | "waiting" | "license" | "activated";
 
@@ -31,7 +38,7 @@ export function AccessCover() {
   const [email, setEmail] = useState("");
   const [licenseInput, setLicenseInput] = useState("");
   const [matchedKeys, setMatchedKeys] = useState<
-    { key: LicenseKey; eaName: string }[]
+    { key: LicenseKey; eaName: string; ea?: ManagedEa | null }[]
   >([]);
   const [selectedKey, setSelectedKey] = useState<LicenseKey | null>(null);
   const [activatedEa, setActivatedEa] = useState<ManagedEa | null>(null);
@@ -61,15 +68,19 @@ export function AccessCover() {
     }, 700);
   }
 
-  function keysForEmail(emailValue: string) {
+  async function keysForEmail(emailValue: string) {
+    const remote = await remoteKeysForEmail(emailValue);
+    if (remote.length > 0) return remote;
     return findActiveKeysForEmail(emailValue).map((key) => ({
       key,
       eaName: findEaById(key.eaId)?.name ?? "EA",
+      ea: findEaById(key.eaId),
     }));
   }
 
-  function goToLicense(emailValue: string) {
-    setMatchedKeys(keysForEmail(emailValue));
+  async function goToLicense(emailValue: string) {
+    const matched = await keysForEmail(emailValue);
+    setMatchedKeys(matched);
     setSelectedKey(null);
     setLicenseInput("");
     setSubscriptionStatus("approved");
@@ -78,40 +89,59 @@ export function AccessCover() {
   }
 
   useEffect(() => {
+    let cancelled = false;
     const boot = window.setTimeout(() => {
-      const session = loadAccessSession();
-      if (session.name) setName(session.name);
-      if (session.email) setEmail(session.email);
-      if (session.activatedAt && session.eaId) {
-        const ea = findEaById(session.eaId);
-        if (ea) {
-          setActivatedEa(ea);
-          setActivatedCode(session.licenseCode);
-          setStep("activated");
-          setHydrated(true);
-          return;
+      void (async () => {
+        const session = loadAccessSession();
+        if (session.name) setName(session.name);
+        if (session.email) setEmail(session.email);
+        if (session.activatedAt && session.eaId) {
+          const cached = loadActivatedEa();
+          const ea =
+            cached ??
+            (await remoteFindEa(session.eaId)) ??
+            findEaById(session.eaId);
+          if (cancelled) return;
+          if (ea) {
+            setActivatedEa(ea);
+            setActivatedCode(session.licenseCode);
+            setStep("activated");
+            setHydrated(true);
+            return;
+          }
         }
-      }
-      if (session.email) {
-        const subscriber = findSubscriberByEmail(session.email);
-        setSubscriptionStatus(subscriber?.status ?? null);
-        if (subscriber?.status === "approved") {
-          goToLicense(session.email);
-        } else if (subscriber) {
-          setStep("waiting");
-        } else {
-          // Session exists but no subscription row yet — treat as waiting request
-          upsertAccessRequest({
-            name: session.name || "Applicant",
-            email: session.email,
-          });
-          setSubscriptionStatus("pending");
-          setStep("waiting");
+        if (session.email) {
+          const remoteSub = await remoteFindSubscriber(session.email);
+          const subscriber =
+            remoteSub ?? findSubscriberByEmail(session.email);
+          if (cancelled) return;
+          setSubscriptionStatus(subscriber?.status ?? null);
+          if (subscriber?.status === "approved") {
+            await goToLicense(session.email);
+          } else if (subscriber) {
+            setStep("waiting");
+          } else {
+            const created = await remoteUpsertAccessRequest({
+              name: session.name || "Applicant",
+              email: session.email,
+            });
+            if (!created.ok) {
+              upsertAccessRequest({
+                name: session.name || "Applicant",
+                email: session.email,
+              });
+            }
+            setSubscriptionStatus("pending");
+            setStep("waiting");
+          }
         }
-      }
-      setHydrated(true);
+        if (!cancelled) setHydrated(true);
+      })();
     }, 0);
-    return () => window.clearTimeout(boot);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(boot);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- boot once
   }, []);
 
@@ -120,28 +150,25 @@ export function AccessCover() {
     if (step !== "waiting") return;
     const emailValue = normalizeEmail(email);
     if (!emailValue) return;
+    let cancelled = false;
 
-    function syncApproval() {
-      const subscriber = findSubscriberByEmail(emailValue);
+    async function syncApproval() {
+      const remoteSub = await remoteFindSubscriber(emailValue);
+      const subscriber = remoteSub ?? findSubscriberByEmail(emailValue);
+      if (cancelled) return;
       const status = subscriber?.status ?? null;
       setSubscriptionStatus(status);
       if (status === "approved") {
-        goToLicense(emailValue);
+        await goToLicense(emailValue);
       }
     }
 
-    syncApproval();
-    function onStorage(event: StorageEvent) {
-      if (event.key === ADMIN_STORAGE_KEY || event.key === null) {
-        syncApproval();
-      }
-    }
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("lumoedge-admin-changed", syncApproval);
-    const poll = window.setInterval(syncApproval, 1200);
+    void syncApproval();
+    const poll = window.setInterval(() => {
+      void syncApproval();
+    }, 1500);
     return () => {
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("lumoedge-admin-changed", syncApproval);
+      cancelled = true;
       window.clearInterval(poll);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- email/step drive the wait
@@ -152,7 +179,7 @@ export function AccessCover() {
     saveAccessSession({ ...current, ...partial });
   }
 
-  function onCoverSubmit(event: FormEvent) {
+  async function onCoverSubmit(event: FormEvent) {
     event.preventDefault();
     const trimmedName = name.trim();
     const trimmedEmail = normalizeEmail(email);
@@ -171,22 +198,34 @@ export function AccessCover() {
       licenseKeyId: null,
       licenseCode: null,
       eaId: null,
+      eaSnapshot: null,
       activatedAt: null,
     });
-    const subscriber = upsertAccessRequest({
+    const remote = await remoteUpsertAccessRequest({
       name: trimmedName,
       email: trimmedEmail,
     });
+    const subscriber =
+      remote.subscriber ??
+      upsertAccessRequest({
+        name: trimmedName,
+        email: trimmedEmail,
+      });
     setSubscriptionStatus(subscriber.status);
     if (subscriber.status === "approved") {
-      goToLicense(trimmedEmail);
+      await goToLicense(trimmedEmail);
       return;
     }
     setStep("waiting");
   }
 
-  function activateKey(key: LicenseKey) {
-    const ea = findEaById(key.eaId);
+  async function activateKey(key: LicenseKey, eaHint?: ManagedEa | null) {
+    const ea =
+      eaHint ??
+      (await remoteFindEa(key.eaId)) ??
+      findEaById(key.eaId) ??
+      matchedKeys.find((row) => row.key.id === key.id)?.ea ??
+      null;
     if (!ea) {
       setError("That license’s EA is missing from admin Manage EAs.");
       return;
@@ -199,19 +238,21 @@ export function AccessCover() {
       licenseKeyId: key.id,
       licenseCode: key.code,
       eaId: ea.id,
+      eaSnapshot: ea,
       activatedAt: new Date().toISOString(),
     });
     setStep("activated");
   }
 
-  function onLicenseSubmit(event: FormEvent) {
+  async function onLicenseSubmit(event: FormEvent) {
     event.preventDefault();
     const typed = licenseInput.trim();
     if (!typed) {
       setError("Enter a license key.");
       return;
     }
-    const key = findActiveKeyByCode(typed);
+    const remote = await remoteKeyByCode(typed);
+    const key = remote.key ?? findActiveKeyByCode(typed);
     if (!key) {
       setError("No active license key matches that code.");
       return;
@@ -225,7 +266,7 @@ export function AccessCover() {
       setError("That key belongs to a different email.");
       return;
     }
-    activateKey(key);
+    await activateKey(key, remote.ea);
   }
 
   if (!hydrated) {

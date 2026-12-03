@@ -1,7 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   EA_SYMBOL_OPTIONS,
   loadAdminState,
@@ -16,6 +22,11 @@ import {
   type MentorStatus,
   type SubscriberStatus,
 } from "@/lib/admin-store";
+import {
+  remoteLoadAdminState,
+  remoteSaveAdminState,
+  type BackendMode,
+} from "@/lib/remote-admin";
 
 type NavId =
   | "dashboard"
@@ -43,13 +54,34 @@ const NAV: { id: NavId; label: string }[] = [
 function useAdminState() {
   const [state, setState] = useState<AdminState | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [backend, setBackend] = useState<BackendMode>("unknown");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const backendRef = useRef<BackendMode>("unknown");
 
   useEffect(() => {
+    let cancelled = false;
     const timer = window.setTimeout(() => {
-      setState(loadAdminState());
-      setHydrated(true);
+      void (async () => {
+        const remote = await remoteLoadAdminState();
+        if (cancelled) return;
+        if (remote.ok && remote.state) {
+          backendRef.current = "supabase";
+          setBackend("supabase");
+          setState(remote.state);
+          // Mirror for same-tab local listeners during migration.
+          saveAdminState(remote.state);
+        } else {
+          backendRef.current = "local";
+          setBackend("local");
+          setState(loadAdminState());
+        }
+        setHydrated(true);
+      })();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   function update(mutator: (current: AdminState) => AdminState) {
@@ -57,11 +89,24 @@ function useAdminState() {
       if (!current) return current;
       const next = mutator(current);
       saveAdminState(next);
+      if (backendRef.current === "supabase") {
+        void remoteSaveAdminState(next).then((result) => {
+          if (!result.ok) {
+            setSaveError(result.error ?? "Save failed");
+            return;
+          }
+          setSaveError(null);
+          if (result.state) {
+            setState(result.state);
+            saveAdminState(result.state);
+          }
+        });
+      }
       return next;
     });
   }
 
-  return { state, hydrated, update };
+  return { state, hydrated, update, backend, saveError };
 }
 
 function StatCard({
@@ -102,7 +147,13 @@ function MentorStatusBadge({ status }: { status: MentorStatus }) {
   );
 }
 
-function DashboardPanel({ state }: { state: AdminState }) {
+function DashboardPanel({
+  state,
+  backend,
+}: {
+  state: AdminState;
+  backend: BackendMode;
+}) {
   const activeKeys = state.licenseKeys.filter((key) => key.status === "active")
     .length;
   return (
@@ -111,7 +162,8 @@ function DashboardPanel({ state }: { state: AdminState }) {
         Dashboard
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Preview admin overview · localStorage stubs
+        Preview admin overview ·{" "}
+        {backend === "supabase" ? "Supabase" : "localStorage fallback"}
       </p>
       <div className="mt-6 grid gap-3 sm:grid-cols-3">
         <StatCard
@@ -1064,7 +1116,7 @@ function AddSignalPanel({
 }
 
 export function AdminDashboard() {
-  const { state, hydrated, update } = useAdminState();
+  const { state, hydrated, update, backend, saveError } = useAdminState();
   const [nav, setNav] = useState<NavId>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -1152,7 +1204,14 @@ export function AdminDashboard() {
             </p>
           </div>
 
-          {nav === "dashboard" ? <DashboardPanel state={state} /> : null}
+          {saveError ? (
+            <p className="mb-4 rounded-xl border border-signal/40 bg-signal/10 px-3 py-2 text-sm text-signal">
+              Supabase save issue: {saveError}
+            </p>
+          ) : null}
+          {nav === "dashboard" ? (
+            <DashboardPanel state={state} backend={backend} />
+          ) : null}
           {nav === "mentors" ? (
             <MentorsPanel
               state={state}

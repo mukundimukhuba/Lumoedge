@@ -12,6 +12,8 @@ export type AccessSession = {
   licenseKeyId: string | null;
   licenseCode: string | null;
   eaId: string | null;
+  /** Snapshot of the activated EA so console works without admin localStorage. */
+  eaSnapshot: ManagedEa | null;
   activatedAt: string | null;
 };
 
@@ -22,6 +24,7 @@ export function emptyAccessSession(): AccessSession {
     licenseKeyId: null,
     licenseCode: null,
     eaId: null,
+    eaSnapshot: null,
     activatedAt: null,
   };
 }
@@ -31,7 +34,12 @@ export function loadAccessSession(): AccessSession {
   try {
     const raw = window.localStorage.getItem(ACCESS_STORAGE_KEY);
     if (!raw) return emptyAccessSession();
-    return { ...emptyAccessSession(), ...(JSON.parse(raw) as AccessSession) };
+    const parsed = JSON.parse(raw) as Partial<AccessSession>;
+    return {
+      ...emptyAccessSession(),
+      ...parsed,
+      eaSnapshot: parsed.eaSnapshot ?? null,
+    };
   } catch {
     return emptyAccessSession();
   }
@@ -59,6 +67,7 @@ export function normalizeEmail(email: string) {
   return email.trim().toLowerCase();
 }
 
+/** @deprecated Prefer remoteKeysForEmail — localStorage fallback only. */
 export function findActiveKeysForEmail(email: string): LicenseKey[] {
   const needle = normalizeEmail(email);
   if (!needle) return [];
@@ -68,6 +77,7 @@ export function findActiveKeysForEmail(email: string): LicenseKey[] {
   );
 }
 
+/** @deprecated Prefer remoteKeyByCode — localStorage fallback only. */
 export function findActiveKeyByCode(code: string): LicenseKey | null {
   const needle = code.trim().toUpperCase();
   if (!needle) return null;
@@ -78,6 +88,7 @@ export function findActiveKeyByCode(code: string): LicenseKey | null {
   );
 }
 
+/** @deprecated Prefer remoteFindEa — localStorage fallback only. */
 export function findEaById(eaId: string): ManagedEa | null {
   return loadAdminState().eas.find((ea) => ea.id === eaId) ?? null;
 }
@@ -86,5 +97,8 @@ export function findEaById(eaId: string): ManagedEa | null {
 export function loadActivatedEa(): ManagedEa | null {
   const session = loadAccessSession();
   if (!session.activatedAt || !session.eaId) return null;
+  if (session.eaSnapshot && session.eaSnapshot.id === session.eaId) {
+    return session.eaSnapshot;
+  }
   return findEaById(session.eaId);
 }
