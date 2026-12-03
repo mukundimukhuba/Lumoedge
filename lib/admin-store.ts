@@ -114,10 +114,23 @@ function id(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function randomChunk(length = 4) {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+    const bytes = new Uint8Array(length);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+  }
+  // SSR / obscure runtimes — still avoid Math.random().toString patterns.
+  let out = "";
+  for (let i = 0; i < length; i += 1) {
+    out += alphabet[Math.floor(Math.random() * alphabet.length)];
+  }
+  return out;
+}
+
 export function createLicenseCode() {
-  const chunk = () =>
-    Math.random().toString(36).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4);
-  return `LE-${chunk()}-${chunk()}-${chunk()}`;
+  return `LE-${randomChunk()}-${randomChunk()}-${randomChunk()}`;
 }
 
 export function seedAdminState(): AdminState {
@@ -169,51 +182,10 @@ export function seedAdminState(): AdminState {
 
   return {
     mentors: [mentorA, mentorB, mentorC, mentorD],
-    // No demo subscription rows — Production/admin starts empty.
+    // No demo subscription or license rows — avoid public seed codes as a bypass.
     subscribers: [],
     eas: [eaPulse, eaVolt],
-    licenseKeys: [
-      {
-        id: "key_1",
-        code: "LE-PULS-9K2M-A1QX",
-        eaId: eaPulse.id,
-        mentorId: mentorA.id,
-        holderName: "Amara Sithole",
-        holderEmail: "amara@example.com",
-        createdAt: "2026-11-21T10:00:00.000Z",
-        status: "active",
-      },
-      {
-        id: "key_2",
-        code: "LE-PULS-4H7C-Z9TR",
-        eaId: eaPulse.id,
-        mentorId: mentorA.id,
-        holderName: "Sihle Nkosi",
-        holderEmail: "sihle@example.com",
-        createdAt: "2026-11-25T11:20:00.000Z",
-        status: "active",
-      },
-      {
-        id: "key_3",
-        code: "LE-VOLT-2M8P-QW3E",
-        eaId: eaVolt.id,
-        mentorId: mentorD.id,
-        holderName: "Jordan Pike",
-        holderEmail: "jordan@example.com",
-        createdAt: "2026-11-30T08:05:00.000Z",
-        status: "active",
-      },
-      {
-        id: "key_4",
-        code: "LE-PULS-7B1N-LK5S",
-        eaId: eaPulse.id,
-        mentorId: mentorD.id,
-        holderName: "Demo Client",
-        holderEmail: "demo@example.com",
-        createdAt: "2026-12-02T13:40:00.000Z",
-        status: "active",
-      },
-    ],
+    licenseKeys: [],
     brokerConnections: [
       {
         id: "bc_seed_1",
@@ -250,15 +222,15 @@ export function seedAdminState(): AdminState {
 
 function normalizeState(raw: Partial<AdminState>): AdminState {
   const seeded = seedAdminState();
-  const licenseKeys = (raw.licenseKeys ?? seeded.licenseKeys).map((key) => ({
+  const licenseKeys = (raw.licenseKeys ?? []).map((key) => ({
     ...key,
     holderName: key.holderName || "Unknown",
     holderEmail: key.holderEmail || "",
     mentorId: key.mentorId ?? null,
   }));
-  const subscribers = (raw.subscribers ?? seeded.subscribers).map((sub) => ({
+  const subscribers = (raw.subscribers ?? []).map((sub) => ({
     ...sub,
-    status: sub.status ?? ("approved" as SubscriberStatus),
+    status: sub.status ?? ("pending" as SubscriberStatus),
     mentorId: sub.mentorId ?? null,
   }));
   return {

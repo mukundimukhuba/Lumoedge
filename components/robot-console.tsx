@@ -16,7 +16,9 @@ import {
 import {
   ACCESS_STORAGE_KEY,
   clearAccessSession,
+  loadAccessSession,
   loadActivatedEa,
+  normalizeEmail,
 } from "@/lib/access-store";
 import {
   loadActiveBrokerLink,
@@ -38,6 +40,8 @@ import { brokerLogoUrl } from "@/lib/mt5-brokers";
 import {
   remoteDismissTrade,
   remoteFetchCalendar,
+  remoteFindSubscriber,
+  remoteKeyByCode,
   remoteMarkCalendarFlashed,
   remotePendingTrade,
   remoteRecordBroker,
@@ -2738,6 +2742,40 @@ export function RobotConsole() {
     if (!sessionReady) return;
     if (hostedEa) return;
     router.replace("/sign-in");
+  }, [sessionReady, hostedEa, router]);
+
+  // Re-check approval + license against Supabase — localStorage alone must not grant console.
+  useEffect(() => {
+    if (!sessionReady || !hostedEa) return;
+    let cancelled = false;
+    void (async () => {
+      const session = loadAccessSession();
+      const code = session.licenseCode?.trim();
+      const email = normalizeEmail(session.email);
+      if (!code || !email) {
+        clearAccessSession();
+        if (!cancelled) router.replace("/sign-in");
+        return;
+      }
+      const [remote, sub] = await Promise.all([
+        remoteKeyByCode(code),
+        remoteFindSubscriber(email),
+      ]);
+      if (cancelled) return;
+      const key = remote.key;
+      const holder = normalizeEmail(key?.holderEmail ?? "");
+      const emailOk = !holder || email === holder;
+      const eaOk = !key?.eaId || key.eaId === session.eaId;
+      const approved =
+        sub.ok && sub.subscriber?.status === "approved";
+      if (!approved || !key || key.status !== "active" || !emailOk || !eaOk) {
+        clearAccessSession();
+        router.replace("/sign-in");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [sessionReady, hostedEa, router]);
 
   function flash(id: ActionId, message: string) {

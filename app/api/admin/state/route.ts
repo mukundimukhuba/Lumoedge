@@ -1,16 +1,18 @@
 import { NextResponse } from "next/server";
+import { requireAdminSecret } from "@/lib/admin-auth";
 import { fetchAdminState, persistAdminState } from "@/lib/admin-db";
 import type { AdminState } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
-
-export async function GET() {
+export async function GET(request: Request) {
   if (!isAdminConfigured()) {
     return NextResponse.json(
       { ok: false, error: "SUPABASE_NOT_CONFIGURED", backend: "none" },
       { status: 503 },
     );
   }
+  const denied = requireAdminSecret(request);
+  if (denied) return denied;
   try {
     const state = await fetchAdminState();
     return NextResponse.json({ ok: true, backend: "supabase", state });
@@ -32,6 +34,8 @@ export async function PUT(request: Request) {
       { status: 503 },
     );
   }
+  const denied = requireAdminSecret(request);
+  if (denied) return denied;
   try {
     const body = (await request.json()) as { state?: AdminState };
     if (!body.state) {

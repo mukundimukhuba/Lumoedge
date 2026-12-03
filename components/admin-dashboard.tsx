@@ -9,8 +9,12 @@ import {
   type FormEvent,
 } from "react";
 import {
+  clearAdminSecret,
+  loadAdminSecret,
+  saveAdminSecret,
+} from "@/lib/admin-session";
+import {
   EA_SYMBOL_OPTIONS,
-  loadAdminState,
   newCalendarEvent,
   newEa,
   newLicenseKey,
@@ -54,15 +58,23 @@ const NAV: { id: NavId; label: string }[] = [
   { id: "add-signal", label: "Add signal direction" },
 ];
 
-function useAdminState() {
+function useAdminState(unlocked: boolean) {
   const [state, setState] = useState<AdminState | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [backend, setBackend] = useState<BackendMode>("unknown");
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const backendRef = useRef<BackendMode>("unknown");
 
   useEffect(() => {
+    if (!unlocked) {
+      setHydrated(false);
+      setState(null);
+      setAuthError(null);
+      return;
+    }
     let cancelled = false;
+    setHydrated(false);
     const timer = window.setTimeout(() => {
       void (async () => {
         const remote = await remoteLoadAdminState();
@@ -71,12 +83,27 @@ function useAdminState() {
           backendRef.current = "supabase";
           setBackend("supabase");
           setState(remote.state);
+          setAuthError(null);
           // Mirror for same-tab local listeners during migration.
           saveAdminState(remote.state);
+        } else if (remote.unauthorized) {
+          backendRef.current = "unknown";
+          setBackend("unknown");
+          setState(null);
+          setAuthError(
+            remote.error === "ADMIN_API_SECRET_NOT_CONFIGURED"
+              ? "ADMIN_API_SECRET is not set on the host yet (≥16 chars on Vercel)."
+              : "Admin secret rejected. Check ADMIN_API_SECRET and try again.",
+          );
         } else {
-          backendRef.current = "local";
-          setBackend("local");
-          setState(loadAdminState());
+          // Do not fall open to localStorage admin — that was a free-access path.
+          backendRef.current = "unknown";
+          setBackend("unknown");
+          setState(null);
+          setAuthError(
+            remote.error ??
+              "Could not load admin state from Supabase. Local fallback is disabled.",
+          );
         }
         setHydrated(true);
       })();
@@ -85,7 +112,7 @@ function useAdminState() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [unlocked]);
 
   function update(mutator: (current: AdminState) => AdminState) {
     setState((current) => {
@@ -128,6 +155,7 @@ function useAdminState() {
     saveError,
     setSaveError,
     patchLocalSubscribers,
+    authError,
   };
 }
 
@@ -1172,7 +1200,71 @@ function AddSignalPanel({
   );
 }
 
+function AdminUnlockGate({
+  error,
+  onUnlock,
+}: {
+  error: string | null;
+  onUnlock: (secret: string) => void;
+}) {
+  const [secret, setSecret] = useState("");
+  return (
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-ink px-6 text-ivory">
+      <div className="w-full max-w-md border border-line bg-ink-elevated px-5 py-6">
+        <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+          Admin unlock
+        </p>
+        <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
+          Enter admin secret
+        </h1>
+        <p className="mt-3 text-sm leading-relaxed text-fog">
+          Admin APIs require <span className="text-ivory">ADMIN_API_SECRET</span>{" "}
+          on the host. Paste the same value here — it stays in this browser tab
+          only (sessionStorage).
+        </p>
+        <form
+          className="mt-6 space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onUnlock(secret);
+          }}
+        >
+          <label className="block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              Secret
+            </span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              value={secret}
+              onChange={(event) => setSecret(event.target.value)}
+              className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+              placeholder="ADMIN_API_SECRET"
+            />
+          </label>
+          {error ? <p className="text-sm text-signal">{error}</p> : null}
+          <button
+            type="submit"
+            disabled={secret.trim().length < 16}
+            className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+          >
+            Unlock admin
+          </button>
+        </form>
+        <Link
+          href="/sign-in"
+          className="mt-5 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
+        >
+          ← Back
+        </Link>
+      </div>
+    </div>
+  );
+}
+
 export function AdminDashboard() {
+  const [unlocked, setUnlocked] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
   const {
     state,
     hydrated,
@@ -1181,16 +1273,61 @@ export function AdminDashboard() {
     saveError,
     setSaveError,
     patchLocalSubscribers,
-  } = useAdminState();
+    authError,
+  } = useAdminState(unlocked);
   const [nav, setNav] = useState<NavId>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [subBusy, setSubBusy] = useState(false);
 
-  if (!hydrated || !state) {
+  useEffect(() => {
+    if (loadAdminSecret().length >= 16) setUnlocked(true);
+  }, []);
+
+  useEffect(() => {
+    if (!unlocked) return;
+    if (authError) {
+      clearAdminSecret();
+      setUnlocked(false);
+      setUnlockError(authError);
+    }
+  }, [authError, unlocked]);
+
+  if (!unlocked) {
+    return (
+      <AdminUnlockGate
+        error={unlockError}
+        onUnlock={(secret) => {
+          if (secret.trim().length < 16) {
+            setUnlockError("Secret must be at least 16 characters.");
+            return;
+          }
+          saveAdminSecret(secret);
+          setUnlockError(null);
+          setUnlocked(true);
+        }}
+      />
+    );
+  }
+
+  if (!hydrated) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-ink text-fog">
         Loading admin…
       </div>
+    );
+  }
+
+  if (!state) {
+    return (
+      <AdminUnlockGate
+        error={unlockError ?? authError ?? "Could not unlock admin."}
+        onUnlock={(secret) => {
+          saveAdminSecret(secret);
+          setUnlockError(null);
+          setUnlocked(false);
+          window.setTimeout(() => setUnlocked(true), 0);
+        }}
+      />
     );
   }
 
@@ -1239,9 +1376,20 @@ export function AdminDashboard() {
               </button>
             ))}
           </nav>
+          <button
+            type="button"
+            onClick={() => {
+              clearAdminSecret();
+              setUnlocked(false);
+              setUnlockError(null);
+            }}
+            className="mt-6 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
+          >
+            Lock admin
+          </button>
           <Link
             href="/app"
-            className="mt-8 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
+            className="mt-3 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
           >
             ← Back to console
           </Link>

@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
-  findActiveKeyByCode,
-  findActiveKeysForEmail,
   findEaById,
   loadAccessSession,
   loadActivatedEa,
@@ -69,13 +67,8 @@ export function AccessCover() {
   }
 
   async function keysForEmail(emailValue: string) {
-    const remote = await remoteKeysForEmail(emailValue);
-    if (remote.length > 0) return remote;
-    return findActiveKeysForEmail(emailValue).map((key) => ({
-      key,
-      eaName: findEaById(key.eaId)?.name ?? "EA",
-      ea: findEaById(key.eaId),
-    }));
+    // Only trust Supabase-backed keys — never localStorage/seed demos.
+    return remoteKeysForEmail(emailValue);
   }
 
   async function goToLicense(emailValue: string) {
@@ -258,7 +251,7 @@ export function AccessCover() {
       return;
     }
     const remote = await remoteKeyByCode(typed);
-    const key = remote.key ?? findActiveKeyByCode(typed);
+    const key = remote.key;
     if (!key) {
       setError("No active license key matches that code.");
       return;
@@ -353,7 +346,6 @@ export function AccessCover() {
             error={error}
             onLicenseChange={setLicenseInput}
             onSubmit={onLicenseSubmit}
-            onActivateMatched={activateKey}
           />
         ) : null}
 
@@ -535,7 +527,6 @@ function LicenseStep({
   error,
   onLicenseChange,
   onSubmit,
-  onActivateMatched,
 }: {
   email: string;
   licenseInput: string;
@@ -543,7 +534,6 @@ function LicenseStep({
   error: string | null;
   onLicenseChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
-  onActivateMatched: (key: LicenseKey) => void;
 }) {
   return (
     <div className="flex flex-1 flex-col pt-4">
@@ -562,23 +552,12 @@ function LicenseStep({
       {matchedKeys.length > 0 ? (
         <ul className="mt-6 divide-y divide-line border-y border-line">
           {matchedKeys.map(({ key, eaName }) => (
-            <li
-              key={key.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="min-w-0">
-                <p className="font-mono text-sm text-ivory">{key.code}</p>
-                <p className="mt-1 text-xs text-fog">
-                  {eaName} · {key.holderName}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onActivateMatched(key)}
-                className="console-cta shrink-0 rounded-full px-4 py-2.5 text-[0.65rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-              >
-                Activate EA
-              </button>
+            <li key={key.id} className="py-4">
+              <p className="font-mono text-sm text-ivory">{key.code}</p>
+              <p className="mt-1 text-xs text-fog">
+                {eaName} · {key.holderName} · paste the full code below to
+                activate
+              </p>
             </li>
           ))}
         </ul>
