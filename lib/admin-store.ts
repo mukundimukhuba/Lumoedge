@@ -6,6 +6,7 @@ export type Mentor = {
   id: string;
   name: string;
   email: string;
+  contact: string;
   status: MentorStatus;
   registeredAt: string;
 };
@@ -138,6 +139,7 @@ export function seedAdminState(): AdminState {
     id: "mentor_nova",
     name: "Nova Mokoena",
     email: "nova@example.com",
+    contact: "",
     status: "approved",
     registeredAt: "2026-11-12T09:00:00.000Z",
   };
@@ -145,6 +147,7 @@ export function seedAdminState(): AdminState {
     id: "mentor_kai",
     name: "Kai Dlamini",
     email: "kai@example.com",
+    contact: "",
     status: "pending",
     registeredAt: "2026-12-01T14:20:00.000Z",
   };
@@ -152,6 +155,7 @@ export function seedAdminState(): AdminState {
     id: "mentor_ria",
     name: "Ria Naidoo",
     email: "ria@example.com",
+    contact: "",
     status: "declined",
     registeredAt: "2026-11-28T11:05:00.000Z",
   };
@@ -159,6 +163,7 @@ export function seedAdminState(): AdminState {
     id: "mentor_leo",
     name: "Leo Botha",
     email: "leo@example.com",
+    contact: "",
     status: "approved",
     registeredAt: "2026-10-03T08:40:00.000Z",
   };
@@ -233,9 +238,14 @@ function normalizeState(raw: Partial<AdminState>): AdminState {
     status: sub.status ?? ("pending" as SubscriberStatus),
     mentorId: sub.mentorId ?? null,
   }));
+  const mentors = (raw.mentors ?? seeded.mentors).map((mentor) => ({
+    ...mentor,
+    contact: mentor.contact ?? "",
+  }));
   return {
     ...seeded,
     ...raw,
+    mentors,
     licenseKeys,
     subscribers,
     brokerConnections: raw.brokerConnections ?? seeded.brokerConnections,

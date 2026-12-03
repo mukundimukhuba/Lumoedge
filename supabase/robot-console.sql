@@ -12,6 +12,8 @@ create table if not exists public.le_mentors (
   id text primary key,
   name text not null,
   email text not null,
+  contact text not null default '',
+  auth_user_id uuid,
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'declined')),
   registered_at timestamptz not null default now()

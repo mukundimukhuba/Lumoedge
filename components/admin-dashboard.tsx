@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
+import { normalizeEmail } from "@/lib/access-store";
 import {
   clearAdminSecret,
   loadAdminSecret,
@@ -31,6 +32,7 @@ import {
   remoteDeleteSubscriber,
   remoteLoadAdminState,
   remoteSaveAdminState,
+  remoteUpdateMentorStatus,
   remoteUpdateSubscriberStatus,
   type BackendMode,
 } from "@/lib/remote-admin";
@@ -147,6 +149,17 @@ function useAdminState(unlocked: boolean) {
     });
   }
 
+  function patchLocalAdmin(
+    mutator: (current: AdminState) => AdminState,
+  ) {
+    setState((current) => {
+      if (!current) return current;
+      const next = mutator(current);
+      saveAdminState(next);
+      return next;
+    });
+  }
+
   return {
     state,
     hydrated,
@@ -155,6 +168,7 @@ function useAdminState(unlocked: boolean) {
     saveError,
     setSaveError,
     patchLocalSubscribers,
+    patchLocalAdmin,
     authError,
   };
 }
@@ -249,15 +263,20 @@ function matchesQuery(query: string, ...parts: Array<string | null | undefined>)
 function MentorsPanel({
   state,
   onStatus,
+  busy,
 }: {
   state: AdminState;
   onStatus: (id: string, status: MentorStatus) => void;
+  busy: boolean;
 }) {
   const [filter, setFilter] = useState<MentorStatus | "all">("all");
   const [query, setQuery] = useState("");
+  const pendingCount = state.mentors.filter(
+    (mentor) => mentor.status === "pending",
+  ).length;
   const rows = state.mentors.filter((mentor) => {
     if (filter !== "all" && mentor.status !== filter) return false;
-    return matchesQuery(query, mentor.name, mentor.email);
+    return matchesQuery(query, mentor.name, mentor.email, mentor.contact);
   });
 
   return (
@@ -266,17 +285,22 @@ function MentorsPanel({
         Mentors
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Review mentor registrations — approve, decline, or leave pending.
+        Cover signups wait here — approve to unlock license/EA flow, decline to
+        block, or leave pending. Writes go through the gated Mentors API and
+        mirror onto Subscription.
       </p>
       <label className="mt-5 block">
         <span className="sr-only">Search mentors</span>
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search name or email"
+          placeholder="Search name, email, or contact"
           className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
         />
       </label>
+      <p className="mt-4 text-sm font-semibold text-edge">
+        {pendingCount} pending · {state.mentors.length} total
+      </p>
       <div className="mt-4 flex flex-wrap gap-2">
         {(["all", "pending", "approved", "declined"] as const).map((tab) => (
           <button
@@ -308,6 +332,9 @@ function MentorsPanel({
                   <MentorStatusBadge status={mentor.status} />
                 </div>
                 <p className="mt-1 text-sm text-fog">{mentor.email}</p>
+                {mentor.contact ? (
+                  <p className="mt-1 text-sm text-mist">{mentor.contact}</p>
+                ) : null}
                 <p className="mt-1 text-xs text-fog">
                   Registered{" "}
                   {new Date(mentor.registeredAt).toLocaleDateString("en-ZA")}
@@ -324,8 +351,9 @@ function MentorsPanel({
                   <button
                     key={status}
                     type="button"
+                    disabled={busy}
                     onClick={() => onStatus(mentor.id, status)}
-                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+                    className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase disabled:opacity-35 ${
                       mentor.status === status
                         ? "border-signal text-signal"
                         : "border-line text-mist hover:border-mist/50"
@@ -1202,12 +1230,15 @@ function AddSignalPanel({
 
 function AdminUnlockGate({
   error,
+  busy,
   onUnlock,
 }: {
   error: string | null;
-  onUnlock: (secret: string) => void;
+  busy: boolean;
+  onUnlock: (input: { email: string; password: string }) => void;
 }) {
-  const [secret, setSecret] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-ink px-6 text-ivory">
       <div className="w-full max-w-md border border-line bg-ink-elevated px-5 py-6">
@@ -1215,40 +1246,52 @@ function AdminUnlockGate({
           Admin unlock
         </p>
         <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-          Enter admin secret
+          Superadmin sign in
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-fog">
-          Admin APIs require <span className="text-ivory">ADMIN_API_SECRET</span>{" "}
-          on the host. Paste the same value here — it stays in this browser tab
-          only (sessionStorage).
+          Sign in with the superadmin email and password to open Mentors
+          approval and the rest of the admin portal.
         </p>
         <form
           className="mt-6 space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            onUnlock(secret);
+            onUnlock({ email, password });
           }}
         >
           <label className="block">
             <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-              Secret
+              Email
+            </span>
+            <input
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+              placeholder="Superadmin email"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+              Password
             </span>
             <input
               type="password"
               autoComplete="current-password"
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
               className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-              placeholder="ADMIN_API_SECRET"
+              placeholder="Password"
             />
           </label>
           {error ? <p className="text-sm text-signal">{error}</p> : null}
           <button
             type="submit"
-            disabled={secret.trim().length < 16}
+            disabled={busy || !email.trim() || !password}
             className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
           >
-            Unlock admin
+            {busy ? "Signing in…" : "Unlock admin"}
           </button>
         </form>
         <Link
@@ -1265,6 +1308,7 @@ function AdminUnlockGate({
 export function AdminDashboard() {
   const [unlocked, setUnlocked] = useState(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
   const {
     state,
     hydrated,
@@ -1273,14 +1317,16 @@ export function AdminDashboard() {
     saveError,
     setSaveError,
     patchLocalSubscribers,
+    patchLocalAdmin,
     authError,
   } = useAdminState(unlocked);
   const [nav, setNav] = useState<NavId>("dashboard");
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [subBusy, setSubBusy] = useState(false);
+  const [mentorBusy, setMentorBusy] = useState(false);
 
   useEffect(() => {
-    if (loadAdminSecret().length >= 16) setUnlocked(true);
+    if (loadAdminSecret().startsWith("leadmin.v1.")) setUnlocked(true);
   }, []);
 
   useEffect(() => {
@@ -1292,19 +1338,51 @@ export function AdminDashboard() {
     }
   }, [authError, unlocked]);
 
+  async function unlockWithPassword(input: {
+    email: string;
+    password: string;
+  }) {
+    setUnlockBusy(true);
+    setUnlockError(null);
+    try {
+      const response = await fetch("/api/admin/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      });
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        token?: string;
+        error?: string;
+        hint?: string;
+      };
+      if (!response.ok || !payload.ok || !payload.token) {
+        setUnlockError(
+          payload.error === "UNAUTHORIZED"
+            ? "Invalid superadmin email or password."
+            : payload.hint
+              ? `${payload.error ?? "Unlock failed"} — ${payload.hint}`
+              : payload.error ?? `HTTP ${response.status}`,
+        );
+        setUnlockBusy(false);
+        return;
+      }
+      saveAdminSecret(payload.token);
+      setUnlocked(true);
+    } catch (error) {
+      setUnlockError(
+        error instanceof Error ? error.message : "Could not unlock admin.",
+      );
+    }
+    setUnlockBusy(false);
+  }
+
   if (!unlocked) {
     return (
       <AdminUnlockGate
         error={unlockError}
-        onUnlock={(secret) => {
-          if (secret.trim().length < 16) {
-            setUnlockError("Secret must be at least 16 characters.");
-            return;
-          }
-          saveAdminSecret(secret);
-          setUnlockError(null);
-          setUnlocked(true);
-        }}
+        busy={unlockBusy}
+        onUnlock={unlockWithPassword}
       />
     );
   }
@@ -1321,12 +1399,8 @@ export function AdminDashboard() {
     return (
       <AdminUnlockGate
         error={unlockError ?? authError ?? "Could not unlock admin."}
-        onUnlock={(secret) => {
-          saveAdminSecret(secret);
-          setUnlockError(null);
-          setUnlocked(false);
-          window.setTimeout(() => setUnlocked(true), 0);
-        }}
+        busy={unlockBusy}
+        onUnlock={unlockWithPassword}
       />
     );
   }
@@ -1429,14 +1503,36 @@ export function AdminDashboard() {
           {nav === "mentors" ? (
             <MentorsPanel
               state={state}
-              onStatus={(id, status) =>
-                update((current) => ({
-                  ...current,
-                  mentors: current.mentors.map((mentor) =>
-                    mentor.id === id ? { ...mentor, status } : mentor,
-                  ),
-                }))
-              }
+              busy={mentorBusy}
+              onStatus={(id, status) => {
+                setMentorBusy(true);
+                setSaveError(null);
+                void (async () => {
+                  const result = await remoteUpdateMentorStatus({ id, status });
+                  setMentorBusy(false);
+                  if (!result.ok || !result.mentor) {
+                    setSaveError(result.error ?? "Could not update mentor");
+                    return;
+                  }
+                  patchLocalAdmin((current) => ({
+                    ...current,
+                    mentors: current.mentors.map((mentor) =>
+                      mentor.id === id ? result.mentor! : mentor,
+                    ),
+                    subscribers: result.subscriber
+                      ? (() => {
+                          const next = current.subscribers.filter(
+                            (subscriber) =>
+                              subscriber.id !== result.subscriber!.id &&
+                              normalizeEmail(subscriber.email) !==
+                                normalizeEmail(result.subscriber!.email),
+                          );
+                          return [...next, result.subscriber!];
+                        })()
+                      : current.subscribers,
+                  }));
+                })();
+              }}
             />
           ) : null}
           {nav === "subscription" ? (

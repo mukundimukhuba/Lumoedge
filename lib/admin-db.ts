@@ -16,8 +16,10 @@ type MentorRow = {
   id: string;
   name: string;
   email: string;
+  contact: string | null;
   status: Mentor["status"];
   registered_at: string;
+  auth_user_id?: string | null;
 };
 
 type SubscriberRow = {
@@ -87,6 +89,7 @@ function mapMentor(row: MentorRow): Mentor {
     id: row.id,
     name: row.name,
     email: row.email,
+    contact: row.contact ?? "",
     status: row.status,
     registeredAt: row.registered_at,
   };
@@ -236,7 +239,8 @@ export async function persistAdminState(
   const mentorRows = state.mentors.map((m) => ({
     id: m.id,
     name: m.name,
-    email: m.email,
+    email: m.email.trim().toLowerCase(),
+    contact: m.contact ?? "",
     status: m.status,
     registered_at: m.registeredAt,
   }));
@@ -475,6 +479,202 @@ export async function findSubscriberByEmailDb(
   const supabase = createAdminClient();
   const row = await findSubscriberRowByEmail(supabase, email);
   return row ? mapSubscriber(row) : null;
+}
+
+async function findMentorRowByEmail(
+  supabase: SupabaseClient,
+  email: string,
+): Promise<MentorRow | null> {
+  const needle = email.trim().toLowerCase();
+  if (!needle) return null;
+
+  const { data: exact, error: exactError } = await supabase
+    .from("le_mentors")
+    .select("*")
+    .eq("email", needle)
+    .maybeSingle();
+  throwIfError(exactError, "find mentor exact");
+  if (exact) return exact as MentorRow;
+
+  const { data: rows, error } = await supabase
+    .from("le_mentors")
+    .select("*")
+    .ilike("email", escapeIlikeExact(needle))
+    .limit(5);
+  throwIfError(error, "find mentor ilike");
+  const matches = ((rows ?? []) as MentorRow[]).filter(
+    (row) => row.email.trim().toLowerCase() === needle,
+  );
+  return matches[0] ?? null;
+}
+
+export async function findMentorByEmailDb(
+  email: string,
+): Promise<Mentor | null> {
+  const supabase = createAdminClient();
+  const row = await findMentorRowByEmail(supabase, email);
+  return row ? mapMentor(row) : null;
+}
+
+/**
+ * Create a Supabase Auth user + pending mentor (+ linked pending subscriber).
+ * Uses service role so Mentors can approve before app access opens.
+ */
+export async function registerCoverAccountDb(input: {
+  name: string;
+  email: string;
+  contact: string;
+  password: string;
+}): Promise<{ mentor: Mentor; subscriber: Subscriber }> {
+  const supabase = createAdminClient();
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const contact = input.contact.trim();
+  const password = input.password;
+
+  if (!name || !email || !email.includes("@") || !contact) {
+    throw new Error("Name, email, and contact are required.");
+  }
+  if (password.length < 8) {
+    throw new Error("Password must be at least 8 characters.");
+  }
+
+  const existingMentor = await findMentorRowByEmail(supabase, email);
+  if (existingMentor) {
+    throw new Error("An account with this email already exists. Sign in instead.");
+  }
+
+  const { data: created, error: createError } =
+    await supabase.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      user_metadata: { name, contact },
+    });
+  if (createError || !created.user) {
+    const message = createError?.message ?? "Could not create account.";
+    if (/already/i.test(message)) {
+      throw new Error("An account with this email already exists. Sign in instead.");
+    }
+    throw new Error(message);
+  }
+
+  const mentorId = `mentor_${Math.random().toString(36).slice(2, 10)}`;
+  const registeredAt = new Date().toISOString();
+  const { data: mentorRow, error: mentorError } = await supabase
+    .from("le_mentors")
+    .insert({
+      id: mentorId,
+      name,
+      email,
+      contact,
+      status: "pending",
+      registered_at: registeredAt,
+      auth_user_id: created.user.id,
+    })
+    .select("*")
+    .single();
+
+  if (mentorError) {
+    await supabase.auth.admin.deleteUser(created.user.id).catch(() => undefined);
+    throw new Error(`mentor insert: ${mentorError.message}`);
+  }
+
+  const existingSub = await findSubscriberRowByEmail(supabase, email);
+  let subscriber: Subscriber;
+  if (existingSub) {
+    const { data, error } = await supabase
+      .from("le_subscribers")
+      .update({
+        name,
+        email,
+        status: existingSub.status === "approved" ? "approved" : "pending",
+        mentor_id: mentorId,
+        approved_at:
+          existingSub.status === "approved"
+            ? existingSub.approved_at
+            : registeredAt,
+      })
+      .eq("id", existingSub.id)
+      .select("*")
+      .single();
+    throwIfError(error, "link subscriber to mentor");
+    subscriber = mapSubscriber(data as SubscriberRow);
+  } else {
+    const subId = `sub_${Math.random().toString(36).slice(2, 10)}`;
+    const { data, error } = await supabase
+      .from("le_subscribers")
+      .insert({
+        id: subId,
+        name,
+        email,
+        status: "pending",
+        approved_at: registeredAt,
+        mentor_id: mentorId,
+      })
+      .select("*")
+      .single();
+    throwIfError(error, "insert linked subscriber");
+    subscriber = mapSubscriber(data as SubscriberRow);
+  }
+
+  return { mentor: mapMentor(mentorRow as MentorRow), subscriber };
+}
+
+/** Mentors approve/decline — also mirrors status onto the linked subscriber. */
+export async function updateMentorStatusDb(input: {
+  id: string;
+  status: Mentor["status"];
+}): Promise<{ mentor: Mentor; subscriber: Subscriber | null }> {
+  const supabase = createAdminClient();
+  const { data: mentorRow, error } = await supabase
+    .from("le_mentors")
+    .update({ status: input.status })
+    .eq("id", input.id)
+    .select("*")
+    .single();
+  throwIfError(error, "update mentor status");
+  const mentor = mapMentor(mentorRow as MentorRow);
+
+  const email = mentor.email.trim().toLowerCase();
+  let subscriberRow = await findSubscriberRowByEmail(supabase, email);
+  const now = new Date().toISOString();
+
+  if (!subscriberRow) {
+    const subId = `sub_${Math.random().toString(36).slice(2, 10)}`;
+    const { data, error: insertError } = await supabase
+      .from("le_subscribers")
+      .insert({
+        id: subId,
+        name: mentor.name,
+        email,
+        status: input.status,
+        approved_at: now,
+        mentor_id: mentor.id,
+      })
+      .select("*")
+      .single();
+    throwIfError(insertError, "create subscriber from mentor");
+    subscriberRow = data as SubscriberRow;
+  } else {
+    const patch: Record<string, string | null> = {
+      status: input.status,
+      mentor_id: mentor.id,
+      name: mentor.name || subscriberRow.name,
+      email,
+    };
+    if (input.status === "approved") patch.approved_at = now;
+    const { data, error: updateError } = await supabase
+      .from("le_subscribers")
+      .update(patch)
+      .eq("id", subscriberRow.id)
+      .select("*")
+      .single();
+    throwIfError(updateError, "mirror subscriber from mentor");
+    subscriberRow = data as SubscriberRow;
+  }
+
+  return { mentor, subscriber: mapSubscriber(subscriberRow) };
 }
 
 export async function updateSubscriberStatusDb(input: {
