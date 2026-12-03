@@ -19,11 +19,8 @@ import {
   loadActivatedEa,
 } from "@/lib/access-store";
 import {
-  ADMIN_STORAGE_KEY,
   loadActiveBrokerLink,
-  loadAdminState,
   newBrokerConnection,
-  patchAdminState,
   saveActiveBrokerLink,
   type ActiveBrokerLink,
   type CalendarEvent,
@@ -38,14 +35,18 @@ import {
   type ScanDirection,
 } from "@/lib/chart-scan";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
+import {
+  remoteDismissTrade,
+  remoteFetchCalendar,
+  remoteMarkCalendarFlashed,
+  remotePendingTrade,
+  remoteRecordBroker,
+  remoteRemoveBroker,
+} from "@/lib/remote-admin";
 
 function subscribeAccessStore(onChange: () => void) {
   function onStorage(event: StorageEvent) {
-    if (
-      event.key === ACCESS_STORAGE_KEY ||
-      event.key === ADMIN_STORAGE_KEY ||
-      event.key === null
-    ) {
+    if (event.key === ACCESS_STORAGE_KEY || event.key === null) {
       onChange();
     }
   }
@@ -1685,22 +1686,15 @@ function MetatraderPanel({
       };
       setConnected(next);
       saveActiveBrokerLink(next);
-      patchAdminState((current) => ({
-        ...current,
-        brokerConnections: [
-          newBrokerConnection({
-            login: next.login,
-            companyName: next.companyName,
-            server: next.server,
-            logoUrl: next.logoUrl,
-            domain: next.domain,
-          }),
-          ...current.brokerConnections.filter(
-            (row) =>
-              !(row.login === next.login && row.server === next.server),
-          ),
-        ],
-      }));
+      void remoteRecordBroker(
+        newBrokerConnection({
+          login: next.login,
+          companyName: next.companyName,
+          server: next.server,
+          logoUrl: next.logoUrl,
+          domain: next.domain,
+        }),
+      );
       onBrokerConnected?.(next);
       setAccountPassword("");
     } catch {
@@ -1793,13 +1787,7 @@ function MetatraderPanel({
                     ).catch(() => undefined);
                   }
                   saveActiveBrokerLink(null);
-                  patchAdminState((current) => ({
-                    ...current,
-                    brokerConnections: current.brokerConnections.filter(
-                      (row) =>
-                        !(row.login === login && row.server === server),
-                    ),
-                  }));
+                  void remoteRemoveBroker({ login, server });
                   setConnected(null);
                   onBrokerConnected?.(null);
                   setSelectedServer(null);
@@ -2075,26 +2063,29 @@ function CalendarScreen({ onBack }: { onBack: () => void }) {
   const flashedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    function readEvents() {
-      const state = loadAdminState();
-      return [...state.calendarEvents].sort(
+    let cancelled = false;
+
+    async function readEvents() {
+      const events = await remoteFetchCalendar();
+      return [...events].sort(
         (a, b) =>
           new Date(a.eventAt).getTime() - new Date(b.eventAt).getTime(),
       );
     }
 
     const boot = window.setTimeout(() => {
-      setEvents(readEvents());
-      setNowMs(Date.now());
+      void readEvents().then((rows) => {
+        if (!cancelled) {
+          setEvents(rows);
+          setNowMs(Date.now());
+        }
+      });
     }, 0);
 
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === ADMIN_STORAGE_KEY) setEvents(readEvents());
-    };
-    window.addEventListener("storage", onStorage);
-
     const poll = window.setInterval(() => {
-      setEvents(readEvents());
+      void readEvents().then((rows) => {
+        if (!cancelled) setEvents(rows);
+      });
     }, 1500);
 
     const clock = window.setInterval(() => {
@@ -2111,12 +2102,7 @@ function CalendarScreen({ onBack }: { onBack: () => void }) {
         const ids = due.map((event) => event.id);
         ids.forEach((id) => flashedRef.current.add(id));
         setFlashingIds(ids);
-        patchAdminState((current) => ({
-          ...current,
-          calendarEvents: current.calendarEvents.map((event) =>
-            ids.includes(event.id) ? { ...event, flashed: true } : event,
-          ),
-        }));
+        void remoteMarkCalendarFlashed(ids);
         window.setTimeout(() => setFlashingIds([]), 1500);
         return prev.map((event) =>
           ids.includes(event.id) ? { ...event, flashed: true } : event,
@@ -2125,8 +2111,8 @@ function CalendarScreen({ onBack }: { onBack: () => void }) {
     }, 500);
 
     return () => {
+      cancelled = true;
       window.clearTimeout(boot);
-      window.removeEventListener("storage", onStorage);
       window.clearInterval(poll);
       window.clearInterval(clock);
     };
@@ -2730,27 +2716,18 @@ export function RobotConsole() {
   }, [themeId]);
 
   useEffect(() => {
-    function syncTradePush() {
-      const state = loadAdminState();
-      const trade = state.tradePushes.find((item) => !item.dismissed);
-      if (!trade) {
-        setPendingTrade(null);
-        return;
-      }
-      const ea = state.eas.find((item) => item.id === trade.eaId);
-      setPendingTrade({
-        trade,
-        eaName: ea?.name ?? "EA",
-      });
+    let cancelled = false;
+    async function syncTradePush() {
+      const pending = await remotePendingTrade();
+      if (cancelled) return;
+      setPendingTrade(pending);
     }
-    syncTradePush();
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === ADMIN_STORAGE_KEY) syncTradePush();
-    };
-    window.addEventListener("storage", onStorage);
-    const poll = window.setInterval(syncTradePush, 1200);
+    void syncTradePush();
+    const poll = window.setInterval(() => {
+      void syncTradePush();
+    }, 1200);
     return () => {
-      window.removeEventListener("storage", onStorage);
+      cancelled = true;
       window.clearInterval(poll);
     };
   }, []);
@@ -3061,12 +3038,7 @@ export function RobotConsole() {
           eaName={pendingTrade.eaName}
           onDismiss={() => {
             const tradeId = pendingTrade.trade.id;
-            patchAdminState((current) => ({
-              ...current,
-              tradePushes: current.tradePushes.map((item) =>
-                item.id === tradeId ? { ...item, dismissed: true } : item,
-              ),
-            }));
+            void remoteDismissTrade(tradeId);
             setPendingTrade(null);
             setStatus(
               `Trade noted · ${pendingTrade.trade.symbol} lot ${pendingTrade.trade.lotSize}`,

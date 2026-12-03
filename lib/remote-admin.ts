@@ -1,0 +1,224 @@
+import type {
+  AdminState,
+  BrokerConnection,
+  CalendarEvent,
+  LicenseKey,
+  ManagedEa,
+  Subscriber,
+  TradePush,
+} from "@/lib/admin-store";
+
+export type BackendMode = "supabase" | "local" | "unknown";
+
+async function parseJson<T>(response: Response): Promise<T> {
+  return (await response.json()) as T;
+}
+
+export async function remoteLoadAdminState(): Promise<{
+  ok: boolean;
+  backend: BackendMode;
+  state?: AdminState;
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/admin/state", { cache: "no-store" });
+    const payload = await parseJson<{
+      ok: boolean;
+      backend?: BackendMode;
+      state?: AdminState;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.state) {
+      return {
+        ok: false,
+        backend: payload.backend ?? "unknown",
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, backend: "supabase", state: payload.state };
+  } catch (error) {
+    return {
+      ok: false,
+      backend: "unknown",
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteSaveAdminState(
+  state: AdminState,
+): Promise<{ ok: boolean; state?: AdminState; error?: string }> {
+  try {
+    const response = await fetch("/api/admin/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ state }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      state?: AdminState;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.state) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, state: payload.state };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteUpsertAccessRequest(input: {
+  name: string;
+  email: string;
+}): Promise<{ ok: boolean; subscriber?: Subscriber; error?: string }> {
+  try {
+    const response = await fetch("/api/access/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      subscriber?: Subscriber;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.subscriber) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, subscriber: payload.subscriber };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteFindSubscriber(
+  email: string,
+): Promise<Subscriber | null> {
+  const response = await fetch(
+    `/api/access/status?email=${encodeURIComponent(email)}`,
+    { cache: "no-store" },
+  );
+  const payload = await parseJson<{
+    ok: boolean;
+    subscriber?: Subscriber | null;
+  }>(response);
+  if (!response.ok || !payload.ok) return null;
+  return payload.subscriber ?? null;
+}
+
+export async function remoteKeysForEmail(email: string): Promise<
+  { key: LicenseKey; eaName: string; ea: ManagedEa | null }[]
+> {
+  const response = await fetch(
+    `/api/access/licenses?email=${encodeURIComponent(email)}`,
+    { cache: "no-store" },
+  );
+  const payload = await parseJson<{
+    ok: boolean;
+    matched?: { key: LicenseKey; eaName: string; ea: ManagedEa | null }[];
+  }>(response);
+  if (!response.ok || !payload.ok) return [];
+  return payload.matched ?? [];
+}
+
+export async function remoteKeyByCode(code: string): Promise<{
+  key: LicenseKey | null;
+  ea: ManagedEa | null;
+}> {
+  const response = await fetch(
+    `/api/access/licenses?code=${encodeURIComponent(code)}`,
+    { cache: "no-store" },
+  );
+  const payload = await parseJson<{
+    ok: boolean;
+    key?: LicenseKey | null;
+    ea?: ManagedEa | null;
+  }>(response);
+  if (!response.ok || !payload.ok) return { key: null, ea: null };
+  return { key: payload.key ?? null, ea: payload.ea ?? null };
+}
+
+export async function remoteFindEa(eaId: string): Promise<ManagedEa | null> {
+  const response = await fetch(
+    `/api/access/ea?id=${encodeURIComponent(eaId)}`,
+    { cache: "no-store" },
+  );
+  const payload = await parseJson<{ ok: boolean; ea?: ManagedEa | null }>(
+    response,
+  );
+  if (!response.ok || !payload.ok) return null;
+  return payload.ea ?? null;
+}
+
+export async function remoteFetchCalendar(): Promise<CalendarEvent[]> {
+  const response = await fetch("/api/console/calendar", { cache: "no-store" });
+  const payload = await parseJson<{
+    ok: boolean;
+    events?: CalendarEvent[];
+  }>(response);
+  if (!response.ok || !payload.ok) return [];
+  return payload.events ?? [];
+}
+
+export async function remoteMarkCalendarFlashed(ids: string[]) {
+  await fetch("/api/console/calendar", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ids }),
+  }).catch(() => undefined);
+}
+
+export async function remotePendingTrade(): Promise<{
+  trade: TradePush;
+  eaName: string;
+} | null> {
+  const response = await fetch("/api/console/trade-push", {
+    cache: "no-store",
+  });
+  const payload = await parseJson<{
+    ok: boolean;
+    pending?: { trade: TradePush; eaName: string } | null;
+  }>(response);
+  if (!response.ok || !payload.ok) return null;
+  return payload.pending ?? null;
+}
+
+export async function remoteDismissTrade(id: string) {
+  await fetch("/api/console/trade-push", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, dismissed: true }),
+  }).catch(() => undefined);
+}
+
+export async function remoteRecordBroker(connection: BrokerConnection) {
+  await fetch("/api/console/broker-connection", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ connection }),
+  }).catch(() => undefined);
+}
+
+export async function remoteRemoveBroker(input: {
+  login: string;
+  server: string;
+}) {
+  await fetch("/api/console/broker-connection", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => undefined);
+}

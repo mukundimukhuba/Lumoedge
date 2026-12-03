@@ -275,7 +275,7 @@ export function seedAdminState(): AdminState {
     settings: {
       selfHostUrl: "",
       selfHostNotes: "",
-      consoleNotice: "Preview admin · localStorage only",
+      consoleNotice: "Preview admin · Supabase (local fallback)",
     },
   };
 }
@@ -355,8 +355,8 @@ export function newLicenseKey(input: {
     code: createLicenseCode(),
     eaId: input.eaId,
     mentorId: input.mentorId ?? null,
-    holderName: input.holderName,
-    holderEmail: input.holderEmail,
+    holderName: input.holderName.trim(),
+    holderEmail: input.holderEmail.trim().toLowerCase(),
     createdAt: new Date().toISOString(),
     status: "active",
   };

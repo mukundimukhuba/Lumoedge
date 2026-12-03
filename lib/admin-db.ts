@@ -1,0 +1,572 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type {
+  AdminSettings,
+  AdminState,
+  BrokerConnection,
+  CalendarEvent,
+  LicenseKey,
+  ManagedEa,
+  Mentor,
+  Subscriber,
+  TradePush,
+} from "@/lib/admin-store";
+import { createAdminClient } from "@/lib/supabase/admin";
+
+type MentorRow = {
+  id: string;
+  name: string;
+  email: string;
+  status: Mentor["status"];
+  registered_at: string;
+};
+
+type SubscriberRow = {
+  id: string;
+  name: string;
+  email: string;
+  status: Subscriber["status"];
+  approved_at: string;
+  mentor_id: string | null;
+};
+
+type EaRow = {
+  id: string;
+  name: string;
+  image_data_url: string | null;
+  symbols: string[] | null;
+  updated_at: string;
+};
+
+type LicenseRow = {
+  id: string;
+  code: string;
+  ea_id: string;
+  mentor_id: string | null;
+  holder_name: string;
+  holder_email: string;
+  created_at: string;
+  status: LicenseKey["status"];
+};
+
+type BrokerRow = {
+  id: string;
+  login: string;
+  company_name: string;
+  server: string;
+  connected_at: string;
+  logo_url: string | null;
+  domain: string | null;
+};
+
+type TradeRow = {
+  id: string;
+  ea_id: string;
+  symbol: string;
+  lot_size: string;
+  created_at: string;
+  dismissed: boolean;
+};
+
+type CalendarRow = {
+  id: string;
+  title: string;
+  message: string;
+  event_at: string;
+  flashed: boolean;
+};
+
+type SettingsRow = {
+  id: string;
+  self_host_url: string;
+  self_host_notes: string;
+  console_notice: string;
+};
+
+function mapMentor(row: MentorRow): Mentor {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    status: row.status,
+    registeredAt: row.registered_at,
+  };
+}
+
+function mapSubscriber(row: SubscriberRow): Subscriber {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    status: row.status,
+    approvedAt: row.approved_at,
+    mentorId: row.mentor_id,
+  };
+}
+
+function mapEa(row: EaRow): ManagedEa {
+  return {
+    id: row.id,
+    name: row.name,
+    imageDataUrl: row.image_data_url,
+    symbols: row.symbols ?? [],
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapLicense(row: LicenseRow): LicenseKey {
+  return {
+    id: row.id,
+    code: row.code,
+    eaId: row.ea_id,
+    mentorId: row.mentor_id,
+    holderName: row.holder_name,
+    holderEmail: row.holder_email,
+    createdAt: row.created_at,
+    status: row.status,
+  };
+}
+
+function mapBroker(row: BrokerRow): BrokerConnection {
+  return {
+    id: row.id,
+    login: row.login,
+    companyName: row.company_name,
+    server: row.server,
+    connectedAt: row.connected_at,
+    logoUrl: row.logo_url,
+    domain: row.domain,
+  };
+}
+
+function mapTrade(row: TradeRow): TradePush {
+  return {
+    id: row.id,
+    eaId: row.ea_id,
+    symbol: row.symbol,
+    lotSize: row.lot_size,
+    createdAt: row.created_at,
+    dismissed: row.dismissed,
+  };
+}
+
+function mapCalendar(row: CalendarRow): CalendarEvent {
+  return {
+    id: row.id,
+    title: row.title,
+    message: row.message,
+    eventAt: row.event_at,
+    flashed: row.flashed,
+  };
+}
+
+function mapSettings(row: SettingsRow | null): AdminSettings {
+  return {
+    selfHostUrl: row?.self_host_url ?? "",
+    selfHostNotes: row?.self_host_notes ?? "",
+    consoleNotice: row?.console_notice ?? "Preview admin · Supabase",
+  };
+}
+
+function throwIfError(error: { message: string } | null, context: string) {
+  if (error) throw new Error(`${context}: ${error.message}`);
+}
+
+export async function fetchAdminState(
+  client?: SupabaseClient,
+): Promise<AdminState> {
+  const supabase = client ?? createAdminClient();
+
+  const [
+    mentors,
+    subscribers,
+    eas,
+    licenseKeys,
+    brokerConnections,
+    tradePushes,
+    calendarEvents,
+    settings,
+  ] = await Promise.all([
+    supabase.from("le_mentors").select("*").order("registered_at", { ascending: false }),
+    supabase.from("le_subscribers").select("*").order("approved_at", { ascending: false }),
+    supabase.from("le_eas").select("*").order("updated_at", { ascending: false }),
+    supabase.from("le_license_keys").select("*").order("created_at", { ascending: false }),
+    supabase
+      .from("le_broker_connections")
+      .select("*")
+      .order("connected_at", { ascending: false }),
+    supabase
+      .from("le_trade_pushes")
+      .select("*")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("le_calendar_events")
+      .select("*")
+      .order("event_at", { ascending: true }),
+    supabase.from("le_admin_settings").select("*").eq("id", "default").maybeSingle(),
+  ]);
+
+  throwIfError(mentors.error, "mentors");
+  throwIfError(subscribers.error, "subscribers");
+  throwIfError(eas.error, "eas");
+  throwIfError(licenseKeys.error, "license_keys");
+  throwIfError(brokerConnections.error, "broker_connections");
+  throwIfError(tradePushes.error, "trade_pushes");
+  throwIfError(calendarEvents.error, "calendar_events");
+  throwIfError(settings.error, "admin_settings");
+
+  return {
+    mentors: ((mentors.data ?? []) as MentorRow[]).map(mapMentor),
+    subscribers: ((subscribers.data ?? []) as SubscriberRow[]).map(mapSubscriber),
+    eas: ((eas.data ?? []) as EaRow[]).map(mapEa),
+    licenseKeys: ((licenseKeys.data ?? []) as LicenseRow[]).map(mapLicense),
+    brokerConnections: ((brokerConnections.data ?? []) as BrokerRow[]).map(mapBroker),
+    tradePushes: ((tradePushes.data ?? []) as TradeRow[]).map(mapTrade),
+    calendarEvents: ((calendarEvents.data ?? []) as CalendarRow[]).map(mapCalendar),
+    settings: mapSettings((settings.data as SettingsRow | null) ?? null),
+  };
+}
+
+/** Replace mutable admin collections to match a full AdminState snapshot. */
+export async function persistAdminState(
+  state: AdminState,
+  client?: SupabaseClient,
+): Promise<AdminState> {
+  const supabase = client ?? createAdminClient();
+
+  const mentorRows = state.mentors.map((m) => ({
+    id: m.id,
+    name: m.name,
+    email: m.email,
+    status: m.status,
+    registered_at: m.registeredAt,
+  }));
+  const subscriberRows = state.subscribers.map((s) => ({
+    id: s.id,
+    name: s.name,
+    email: s.email.trim().toLowerCase(),
+    status: s.status,
+    approved_at: s.approvedAt,
+    mentor_id: s.mentorId,
+  }));
+  const eaRows = state.eas.map((ea) => ({
+    id: ea.id,
+    name: ea.name,
+    image_data_url: ea.imageDataUrl,
+    symbols: ea.symbols,
+    updated_at: ea.updatedAt,
+  }));
+  const licenseRows = state.licenseKeys.map((key) => ({
+    id: key.id,
+    code: key.code.trim().toUpperCase(),
+    ea_id: key.eaId,
+    mentor_id: key.mentorId,
+    holder_name: key.holderName,
+    holder_email: key.holderEmail.trim().toLowerCase(),
+    created_at: key.createdAt,
+    status: key.status,
+  }));
+  const brokerRows = state.brokerConnections.map((row) => ({
+    id: row.id,
+    login: row.login,
+    company_name: row.companyName,
+    server: row.server,
+    connected_at: row.connectedAt,
+    logo_url: row.logoUrl ?? null,
+    domain: row.domain ?? null,
+  }));
+  const tradeRows = state.tradePushes.map((trade) => ({
+    id: trade.id,
+    ea_id: trade.eaId,
+    symbol: trade.symbol,
+    lot_size: trade.lotSize,
+    created_at: trade.createdAt,
+    dismissed: trade.dismissed,
+  }));
+  const calendarRows = state.calendarEvents.map((event) => ({
+    id: event.id,
+    title: event.title,
+    message: event.message,
+    event_at: event.eventAt,
+    flashed: event.flashed,
+  }));
+  const settingsRow = {
+    id: "default",
+    self_host_url: state.settings.selfHostUrl,
+    self_host_notes: state.settings.selfHostNotes,
+    console_notice: state.settings.consoleNotice,
+  };
+
+  // Delete removed rows, then upsert current set.
+  const existing = await fetchAdminState(supabase);
+
+  async function prune(
+    table: string,
+    keepIds: Set<string>,
+    previousIds: string[],
+  ) {
+    const remove = previousIds.filter((id) => !keepIds.has(id));
+    if (remove.length === 0) return;
+    const { error } = await supabase.from(table).delete().in("id", remove);
+    throwIfError(error, `prune ${table}`);
+  }
+
+  await prune(
+    "le_license_keys",
+    new Set(licenseRows.map((r) => r.id)),
+    existing.licenseKeys.map((r) => r.id),
+  );
+  await prune(
+    "le_trade_pushes",
+    new Set(tradeRows.map((r) => r.id)),
+    existing.tradePushes.map((r) => r.id),
+  );
+  await prune(
+    "le_calendar_events",
+    new Set(calendarRows.map((r) => r.id)),
+    existing.calendarEvents.map((r) => r.id),
+  );
+  await prune(
+    "le_broker_connections",
+    new Set(brokerRows.map((r) => r.id)),
+    existing.brokerConnections.map((r) => r.id),
+  );
+  await prune(
+    "le_subscribers",
+    new Set(subscriberRows.map((r) => r.id)),
+    existing.subscribers.map((r) => r.id),
+  );
+  // EAs referenced by licenses/trades — prune after dependents removed
+  await prune(
+    "le_eas",
+    new Set(eaRows.map((r) => r.id)),
+    existing.eas.map((r) => r.id),
+  );
+  await prune(
+    "le_mentors",
+    new Set(mentorRows.map((r) => r.id)),
+    existing.mentors.map((r) => r.id),
+  );
+
+  const upserts: Array<PromiseLike<{ error: { message: string } | null }>> = [
+    supabase.from("le_mentors").upsert(mentorRows),
+    supabase.from("le_eas").upsert(eaRows),
+    supabase.from("le_subscribers").upsert(subscriberRows),
+    supabase.from("le_license_keys").upsert(licenseRows),
+    supabase.from("le_broker_connections").upsert(brokerRows),
+    supabase.from("le_trade_pushes").upsert(tradeRows),
+    supabase.from("le_calendar_events").upsert(calendarRows),
+    supabase.from("le_admin_settings").upsert(settingsRow),
+  ];
+
+  const results = await Promise.all(upserts);
+  results.forEach((result, index) => {
+    throwIfError(result.error, `upsert batch ${index}`);
+  });
+
+  return fetchAdminState(supabase);
+}
+
+export async function upsertAccessRequestDb(input: {
+  name: string;
+  email: string;
+}): Promise<Subscriber> {
+  const supabase = createAdminClient();
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+
+  const { data: existing, error: findError } = await supabase
+    .from("le_subscribers")
+    .select("*")
+    .eq("email", email)
+    .maybeSingle();
+  throwIfError(findError, "find subscriber");
+
+  if (existing) {
+    const row = existing as SubscriberRow;
+    if (row.status === "approved") {
+      const next = {
+        ...row,
+        name: name || row.name,
+        email,
+      };
+      const { data, error } = await supabase
+        .from("le_subscribers")
+        .update({ name: next.name, email: next.email })
+        .eq("id", row.id)
+        .select("*")
+        .single();
+      throwIfError(error, "update approved subscriber");
+      return mapSubscriber(data as SubscriberRow);
+    }
+    const { data, error } = await supabase
+      .from("le_subscribers")
+      .update({
+        name: name || row.name,
+        email,
+        status: "pending",
+        approved_at: new Date().toISOString(),
+      })
+      .eq("id", row.id)
+      .select("*")
+      .single();
+    throwIfError(error, "refresh pending subscriber");
+    return mapSubscriber(data as SubscriberRow);
+  }
+
+  const id = `sub_${Math.random().toString(36).slice(2, 10)}`;
+  const { data, error } = await supabase
+    .from("le_subscribers")
+    .insert({
+      id,
+      name,
+      email,
+      status: "pending",
+      approved_at: new Date().toISOString(),
+      mentor_id: null,
+    })
+    .select("*")
+    .single();
+  throwIfError(error, "insert subscriber");
+  return mapSubscriber(data as SubscriberRow);
+}
+
+export async function findSubscriberByEmailDb(
+  email: string,
+): Promise<Subscriber | null> {
+  const supabase = createAdminClient();
+  const needle = email.trim().toLowerCase();
+  if (!needle) return null;
+  const { data, error } = await supabase
+    .from("le_subscribers")
+    .select("*")
+    .eq("email", needle)
+    .maybeSingle();
+  throwIfError(error, "find subscriber");
+  return data ? mapSubscriber(data as SubscriberRow) : null;
+}
+
+export async function findActiveKeysForEmailDb(
+  email: string,
+): Promise<LicenseKey[]> {
+  const supabase = createAdminClient();
+  const needle = email.trim().toLowerCase();
+  if (!needle) return [];
+  const { data, error } = await supabase
+    .from("le_license_keys")
+    .select("*")
+    .eq("status", "active")
+    .eq("holder_email", needle)
+    .order("created_at", { ascending: false });
+  throwIfError(error, "license keys by email");
+  return ((data ?? []) as LicenseRow[]).map(mapLicense);
+}
+
+export async function findActiveKeyByCodeDb(
+  code: string,
+): Promise<LicenseKey | null> {
+  const supabase = createAdminClient();
+  const needle = code.trim().toUpperCase();
+  if (!needle) return null;
+  const { data, error } = await supabase
+    .from("le_license_keys")
+    .select("*")
+    .eq("status", "active")
+    .eq("code", needle)
+    .maybeSingle();
+  throwIfError(error, "license by code");
+  return data ? mapLicense(data as LicenseRow) : null;
+}
+
+export async function findEaByIdDb(eaId: string): Promise<ManagedEa | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("le_eas")
+    .select("*")
+    .eq("id", eaId)
+    .maybeSingle();
+  throwIfError(error, "find ea");
+  return data ? mapEa(data as EaRow) : null;
+}
+
+export async function upsertBrokerConnectionDb(
+  input: BrokerConnection,
+): Promise<void> {
+  const supabase = createAdminClient();
+  // Replace matching login+server rows
+  await supabase
+    .from("le_broker_connections")
+    .delete()
+    .eq("login", input.login)
+    .eq("server", input.server);
+  const { error } = await supabase.from("le_broker_connections").insert({
+    id: input.id,
+    login: input.login,
+    company_name: input.companyName,
+    server: input.server,
+    connected_at: input.connectedAt,
+    logo_url: input.logoUrl ?? null,
+    domain: input.domain ?? null,
+  });
+  throwIfError(error, "upsert broker connection");
+}
+
+export async function removeBrokerConnectionDb(input: {
+  login: string;
+  server: string;
+}): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("le_broker_connections")
+    .delete()
+    .eq("login", input.login)
+    .eq("server", input.server);
+  throwIfError(error, "remove broker connection");
+}
+
+export async function fetchCalendarEventsDb(): Promise<CalendarEvent[]> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("le_calendar_events")
+    .select("*")
+    .order("event_at", { ascending: true });
+  throwIfError(error, "calendar events");
+  return ((data ?? []) as CalendarRow[]).map(mapCalendar);
+}
+
+export async function markCalendarFlashedDb(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("le_calendar_events")
+    .update({ flashed: true })
+    .in("id", ids);
+  throwIfError(error, "mark calendar flashed");
+}
+
+export async function fetchPendingTradePushDb(): Promise<{
+  trade: TradePush;
+  eaName: string;
+} | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("le_trade_pushes")
+    .select("*")
+    .eq("dismissed", false)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  throwIfError(error, "pending trade");
+  if (!data) return null;
+  const trade = mapTrade(data as TradeRow);
+  const ea = await findEaByIdDb(trade.eaId);
+  return { trade, eaName: ea?.name ?? "EA" };
+}
+
+export async function dismissTradePushDb(id: string): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase
+    .from("le_trade_pushes")
+    .update({ dismissed: true })
+    .eq("id", id);
+  throwIfError(error, "dismiss trade");
+}
