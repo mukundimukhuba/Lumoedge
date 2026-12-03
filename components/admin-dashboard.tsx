@@ -840,8 +840,8 @@ function AddSignalPanel({
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
   };
-  const [title, setTitle] = useState("NFP SIGNAL");
-  const [message, setMessage] = useState("XAUUSD BUY — watch the release.");
+  const [title, setTitle] = useState("");
+  const [message, setMessage] = useState("");
   const [eventLocal, setEventLocal] = useState(defaultWhen);
 
   return (
