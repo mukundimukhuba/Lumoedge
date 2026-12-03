@@ -31,8 +31,12 @@ if not TOKEN:
     print("Missing VERCEL_TOKEN", file=sys.stderr)
     sys.exit(1)
 
-vercel = shutil.which("vercel") or shutil.which("npx")
-if not vercel:
+sync = os.path.join(os.path.dirname(__file__), "vercel_sync_project.py")
+sync_result = subprocess.run([sys.executable, sync], cwd=ROOT)
+if sync_result.returncode != 0:
+    sys.exit(sync_result.returncode)
+
+if not shutil.which("vercel") and not shutil.which("npx"):
     print("Neither vercel nor npx found on PATH", file=sys.stderr)
     sys.exit(1)
 
