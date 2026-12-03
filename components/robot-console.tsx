@@ -1023,12 +1023,19 @@ function MetatraderPanel({
     null,
   );
   const [selectedServer, setSelectedServer] = useState<string | null>(null);
+  const [accountLogin, setAccountLogin] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [serverStatus, setServerStatus] = useState<
+    Record<string, "checking" | "live" | "dead">
+  >({});
   const [connecting, setConnecting] = useState(false);
   const [connected, setConnected] = useState<{
     companyName: string;
     server: string;
     logoUrl: string;
     domain: string | null;
+    login: string;
   } | null>(null);
 
   useEffect(() => {
@@ -1095,17 +1102,69 @@ function MetatraderPanel({
   const errorVisible = activeQuery.length >= 2 ? searchError : null;
   const searchingVisible = activeQuery.length >= 2 && searching;
 
+  useEffect(() => {
+    if (!selectedBroker) return;
+
+    let cancelled = false;
+    const broker = selectedBroker;
+
+    void (async () => {
+      await Promise.all(
+        broker.servers.map(async (server) => {
+          const access = server.access[0];
+          if (!access) {
+            if (!cancelled) {
+              setServerStatus((prev) => ({ ...prev, [server.name]: "dead" }));
+            }
+            return;
+          }
+          try {
+            const response = await fetch(
+              `/api/brokers/ping?access=${encodeURIComponent(access)}`,
+              { cache: "no-store" },
+            );
+            const payload = (await response.json()) as {
+              ok?: boolean;
+              live?: boolean;
+            };
+            if (cancelled) return;
+            setServerStatus((prev) => ({
+              ...prev,
+              [server.name]: payload.live ? "live" : "dead",
+            }));
+          } catch {
+            if (cancelled) return;
+            setServerStatus((prev) => ({ ...prev, [server.name]: "dead" }));
+          }
+        }),
+      );
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBroker]);
+
+  function resetCredentials() {
+    setAccountLogin("");
+    setAccountPassword("");
+    setFormError(null);
+  }
+
   function goBackStep() {
     if (connected) {
       setConnected(null);
       onBrokerConnected?.(null);
       setSelectedServer(null);
       setSelectedBroker(null);
+      resetCredentials();
       return;
     }
     if (selectedBroker) {
       setSelectedBroker(null);
       setSelectedServer(null);
+      setServerStatus({});
+      resetCredentials();
       return;
     }
     onHome();
@@ -1113,6 +1172,17 @@ function MetatraderPanel({
 
   function connectServer() {
     if (!selectedBroker || !selectedServer) return;
+    const login = accountLogin.trim();
+    const password = accountPassword;
+    if (!login) {
+      setFormError("Enter your trading account login.");
+      return;
+    }
+    if (!password.trim()) {
+      setFormError("Enter your trading account password.");
+      return;
+    }
+    setFormError(null);
     setConnecting(true);
     window.setTimeout(() => {
       const next = {
@@ -1120,10 +1190,17 @@ function MetatraderPanel({
         server: selectedServer,
         logoUrl: selectedBroker.logoUrl,
         domain: selectedBroker.domain,
+        login,
       };
       setConnecting(false);
       setConnected(next);
-      onBrokerConnected?.(next);
+      onBrokerConnected?.({
+        companyName: next.companyName,
+        server: next.server,
+        logoUrl: next.logoUrl,
+        domain: next.domain,
+      });
+      setAccountPassword("");
     }, 700);
   }
 
@@ -1160,15 +1237,15 @@ function MetatraderPanel({
             Connect broker
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-fog">
-            Search real MetaQuotes companies, pick the MT5 server from your
-            terminal, then connect. Logos are tracked per company.
+            Search MetaQuotes companies, select a server, enter your trading
+            account login, then connect. Logos are tracked per company.
           </p>
           <p className="mt-3 text-sm font-medium text-edge">
             {connected
               ? `Connected · ${connected.server}`
               : searchSource
-                ? `Live search · ${searchSource.replace(/^https?:\/\//, "")}`
-                : "Bridge · http://134.209.68.188"}
+                ? "Live search ready"
+                : "Bridge standby"}
           </p>
 
           {connected ? (
@@ -1192,9 +1269,9 @@ function MetatraderPanel({
                   <p className="mt-0.5 font-mono text-sm text-fog">
                     {connected.server}
                   </p>
-                  {connected.domain ? (
-                    <p className="mt-0.5 text-xs text-fog">{connected.domain}</p>
-                  ) : null}
+                  <p className="mt-0.5 text-xs text-fog">
+                    Login {connected.login}
+                  </p>
                 </div>
               </div>
               <button
@@ -1204,6 +1281,7 @@ function MetatraderPanel({
                   onBrokerConnected?.(null);
                   setSelectedServer(null);
                   setSelectedBroker(null);
+                  resetCredentials();
                 }}
                 className="mt-5 text-sm font-semibold tracking-[0.08em] text-signal uppercase"
               >
@@ -1233,12 +1311,18 @@ function MetatraderPanel({
               <ul className="mt-4 divide-y divide-line border-y border-line">
                 {selectedBroker.servers.map((server) => {
                   const active = selectedServer === server.name;
+                  const status =
+                    serverStatus[server.name] ??
+                    (server.access[0] ? "checking" : "dead");
                   return (
                     <li key={server.name}>
                       <button
                         type="button"
-                        onClick={() => setSelectedServer(server.name)}
-                        className={`flex w-full items-start justify-between gap-3 py-3.5 text-left transition-colors ${
+                        onClick={() => {
+                          setSelectedServer(server.name);
+                          setFormError(null);
+                        }}
+                        className={`flex w-full items-center justify-between gap-3 py-3.5 text-left transition-colors ${
                           active ? "text-signal" : "text-ivory hover:text-mist"
                         }`}
                       >
@@ -1246,14 +1330,36 @@ function MetatraderPanel({
                           <span className="block font-mono text-sm">
                             {server.name}
                           </span>
-                          {server.access[0] ? (
-                            <span className="mt-1 block truncate text-[0.65rem] text-fog">
-                              {server.access.slice(0, 2).join(" · ")}
+                          <span className="mt-1 flex items-center gap-1.5 text-[0.65rem] tracking-[0.08em] uppercase">
+                            <span
+                              aria-hidden
+                              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                                status === "live"
+                                  ? "bg-edge"
+                                  : status === "dead"
+                                    ? "bg-signal"
+                                    : "bg-fog animate-pulse"
+                              }`}
+                            />
+                            <span
+                              className={
+                                status === "live"
+                                  ? "text-edge"
+                                  : status === "dead"
+                                    ? "text-signal"
+                                    : "text-fog"
+                              }
+                            >
+                              {status === "live"
+                                ? "Live"
+                                : status === "dead"
+                                  ? "Dead"
+                                  : "Checking"}
                             </span>
-                          ) : null}
+                          </span>
                         </span>
                         <span
-                          className={`mt-1 h-4 w-4 shrink-0 rounded-full border ${
+                          className={`h-4 w-4 shrink-0 rounded-full border ${
                             active
                               ? "border-signal bg-signal"
                               : "border-line bg-transparent"
@@ -1264,9 +1370,59 @@ function MetatraderPanel({
                   );
                 })}
               </ul>
+
+              {selectedServer ? (
+                <div className="mt-5 space-y-3">
+                  <p className="text-[0.65rem] font-semibold tracking-[0.16em] text-fog uppercase">
+                    Trading account
+                  </p>
+                  <label className="block">
+                    <span className="sr-only">Trading account login</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="username"
+                      value={accountLogin}
+                      onChange={(event) => {
+                        setAccountLogin(event.target.value);
+                        setFormError(null);
+                      }}
+                      placeholder="Account login"
+                      className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none placeholder:text-fog/80 focus:border-signal/45"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="sr-only">Trading account password</span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      value={accountPassword}
+                      onChange={(event) => {
+                        setAccountPassword(event.target.value);
+                        setFormError(null);
+                      }}
+                      placeholder="Password"
+                      className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none placeholder:text-fog/80 focus:border-signal/45"
+                    />
+                  </label>
+                  {formError ? (
+                    <p className="text-xs text-signal">{formError}</p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="mt-4 text-xs text-fog">
+                  Select a server, then enter your trading account login.
+                </p>
+              )}
+
               <button
                 type="button"
-                disabled={!selectedServer || connecting}
+                disabled={
+                  !selectedServer ||
+                  !accountLogin.trim() ||
+                  !accountPassword.trim() ||
+                  connecting
+                }
                 onClick={connectServer}
                 className="console-cta mt-6 w-full rounded-full px-5 py-3.5 text-sm font-bold tracking-[0.14em] text-ivory uppercase disabled:opacity-45"
               >
@@ -1330,6 +1486,8 @@ function MetatraderPanel({
                         onClick={() => {
                           setSelectedBroker(broker);
                           setSelectedServer(null);
+                          setServerStatus({});
+                          resetCredentials();
                         }}
                         className="flex w-full items-center gap-3 py-3.5 text-left transition-colors hover:bg-white/[0.02]"
                       >
