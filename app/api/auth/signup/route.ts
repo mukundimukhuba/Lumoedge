@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       mentor,
       subscriber,
       message:
-        "Account created. Wait for Mentors approval before signing in to the app.",
+        "Account created. Wait for Mentors approval before signing in to the admin portal.",
     });
   } catch (error) {
     const message =

@@ -30,8 +30,10 @@ import {
 import {
   remoteClearSubscribers,
   remoteDeleteSubscriber,
+  remoteForgotPassword,
   remoteLoadAdminState,
   remoteSaveAdminState,
+  remoteSignUp,
   remoteUpdateMentorStatus,
   remoteUpdateSubscriberStatus,
   type BackendMode,
@@ -1228,6 +1230,8 @@ function AddSignalPanel({
   );
 }
 
+type AdminAuthView = "signin" | "forgot" | "signup";
+
 function AdminUnlockGate({
   error,
   busy,
@@ -1237,63 +1241,296 @@ function AdminUnlockGate({
   busy: boolean;
   onUnlock: (input: { email: string; password: string }) => void;
 }) {
+  const [view, setView] = useState<AdminAuthView>("signin");
+  const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+  const [contact, setContact] = useState("");
   const [password, setPassword] = useState("");
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [localBusy, setLocalBusy] = useState(false);
+
+  const showBusy = busy || localBusy;
+  const showError = localError ?? error;
+
+  function goView(next: AdminAuthView) {
+    setView(next);
+    setLocalError(null);
+    setInfo(null);
+    if (next !== "signin") setPassword("");
+  }
+
+  async function onForgot(event: FormEvent) {
+    event.preventDefault();
+    const trimmedEmail = normalizeEmail(email);
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setLocalError("Enter a valid email.");
+      return;
+    }
+    setLocalBusy(true);
+    setLocalError(null);
+    const result = await remoteForgotPassword(trimmedEmail);
+    setLocalBusy(false);
+    if (!result.ok) {
+      setLocalError(result.error ?? "Could not send reset email.");
+      return;
+    }
+    setInfo(
+      result.message ??
+        "If that email has an account, a reset link is on its way.",
+    );
+  }
+
+  async function onSignUp(event: FormEvent) {
+    event.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedEmail = normalizeEmail(email);
+    const trimmedContact = contact.trim();
+    if (!trimmedName || !trimmedEmail || !trimmedContact) {
+      setLocalError("Name, email, and contact are required.");
+      return;
+    }
+    if (!trimmedEmail.includes("@")) {
+      setLocalError("Enter a valid email.");
+      return;
+    }
+    if (password.length < 8) {
+      setLocalError("Password must be at least 8 characters.");
+      return;
+    }
+    setLocalBusy(true);
+    setLocalError(null);
+    setInfo(null);
+    const created = await remoteSignUp({
+      name: trimmedName,
+      email: trimmedEmail,
+      contact: trimmedContact,
+      password,
+    });
+    setLocalBusy(false);
+    if (!created.ok || !created.mentor) {
+      setLocalError(created.error ?? "Could not create account.");
+      return;
+    }
+    setPassword("");
+    setInfo(
+      "Account created. A superadmin must approve you under Mentors before portal access.",
+    );
+    setView("signin");
+  }
+
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-ink px-6 text-ivory">
       <div className="w-full max-w-md border border-line bg-ink-elevated px-5 py-6">
-        <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
-          Admin unlock
-        </p>
-        <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-          Superadmin sign in
-        </h1>
-        <p className="mt-3 text-sm leading-relaxed text-fog">
-          Sign in with the superadmin email and password to open Mentors
-          approval and the rest of the admin portal.
-        </p>
-        <form
-          className="mt-6 space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onUnlock({ email, password });
-          }}
-        >
-          <label className="block">
-            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-              Email
-            </span>
-            <input
-              type="email"
-              autoComplete="username"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-              placeholder="Superadmin email"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-              Password
-            </span>
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
-              placeholder="Password"
-            />
-          </label>
-          {error ? <p className="text-sm text-signal">{error}</p> : null}
-          <button
-            type="submit"
-            disabled={busy || !email.trim() || !password}
-            className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
-          >
-            {busy ? "Signing in…" : "Unlock admin"}
-          </button>
-        </form>
+        {view === "signin" ? (
+          <>
+            <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+              Admin unlock
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
+              Superadmin sign in
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-fog">
+              Sign in with email and password to open Mentors approval and the
+              rest of the admin portal.
+            </p>
+            <form
+              className="mt-6 space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setLocalError(null);
+                setInfo(null);
+                onUnlock({ email, password });
+              }}
+            >
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Email
+                </span>
+                <input
+                  type="email"
+                  autoComplete="username"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="Email"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Password
+                </span>
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="Password"
+                />
+              </label>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => goView("forgot")}
+                  className="text-xs font-semibold tracking-[0.08em] text-mist uppercase hover:text-ivory"
+                >
+                  Forgot password
+                </button>
+              </div>
+              {showError ? (
+                <p className="text-sm text-signal">{showError}</p>
+              ) : null}
+              {info ? <p className="text-sm text-edge">{info}</p> : null}
+              <button
+                type="submit"
+                disabled={showBusy || !email.trim() || !password}
+                className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+              >
+                {showBusy ? "Signing in…" : "Unlock admin"}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => goView("signup")}
+              className="mt-5 w-full text-center text-sm text-fog transition-colors hover:text-ivory"
+            >
+              Create account
+            </button>
+          </>
+        ) : null}
+
+        {view === "forgot" ? (
+          <>
+            <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+              Admin unlock
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
+              Reset password
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-fog">
+              We’ll email a reset link if this address has an account.
+            </p>
+            <form className="mt-6 space-y-4" onSubmit={onForgot}>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Email
+                </span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="you@email.com"
+                />
+              </label>
+              {showError ? (
+                <p className="text-sm text-signal">{showError}</p>
+              ) : null}
+              {info ? <p className="text-sm text-edge">{info}</p> : null}
+              <button
+                type="submit"
+                disabled={showBusy}
+                className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+              >
+                {showBusy ? "Sending…" : "Send reset link"}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => goView("signin")}
+              className="mt-5 w-full text-center text-sm text-fog transition-colors hover:text-ivory"
+            >
+              Back to sign in
+            </button>
+          </>
+        ) : null}
+
+        {view === "signup" ? (
+          <>
+            <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
+              Admin unlock
+            </p>
+            <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
+              Create account
+            </h1>
+            <p className="mt-3 text-sm leading-relaxed text-fog">
+              Register for Mentors. A superadmin must approve you before portal
+              access.
+            </p>
+            <form className="mt-6 space-y-4" onSubmit={onSignUp}>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Name
+                </span>
+                <input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  autoComplete="name"
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="Your name"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Email
+                </span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  autoComplete="email"
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="you@email.com"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Contact
+                </span>
+                <input
+                  value={contact}
+                  onChange={(event) => setContact(event.target.value)}
+                  autoComplete="tel"
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="Phone or WhatsApp"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                  Password
+                </span>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+                  placeholder="At least 8 characters"
+                />
+              </label>
+              {showError ? (
+                <p className="text-sm text-signal">{showError}</p>
+              ) : null}
+              <button
+                type="submit"
+                disabled={showBusy}
+                className="console-cta w-full rounded-full px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
+              >
+                {showBusy ? "Creating…" : "Create account"}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => goView("signin")}
+              className="mt-5 w-full text-center text-sm text-fog transition-colors hover:text-ivory"
+            >
+              Back to sign in
+            </button>
+          </>
+        ) : null}
+
         <Link
           href="/sign-in"
           className="mt-5 inline-flex text-xs font-semibold tracking-[0.14em] text-fog uppercase hover:text-ivory"
