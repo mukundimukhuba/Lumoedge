@@ -43,7 +43,7 @@ export function requireAdminSecret(request: Request): NextResponse | null {
       {
         ok: false,
         error: "ADMIN_API_SECRET_NOT_CONFIGURED",
-        hint: "Set ADMIN_API_SECRET (≥16 chars) on the host. Superadmin signs in with email/password; the secret only signs admin sessions.",
+        hint: "Set ADMIN_API_SECRET (≥16 chars) on the host. Portal login uses email/password; the secret only signs admin sessions.",
       },
       { status: 503 },
     );

@@ -61,7 +61,7 @@ export async function POST(request: Request) {
       const seeded = await ensureSuperadminUser();
       if (!seeded.ok) {
         return NextResponse.json(
-          { ok: false, error: seeded.error ?? "Could not seed superadmin" },
+          { ok: false, error: seeded.error ?? "Could not prepare portal login" },
           { status: 500 },
         );
       }
