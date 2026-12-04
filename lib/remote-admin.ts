@@ -162,8 +162,11 @@ export async function remoteClaimDevice(input: {
 
 export async function remoteActivateLicense(input: {
   email: string;
-  code: string;
   deviceId: string;
+  /** Full license code (paste path). */
+  code?: string;
+  /** Listed matched-key id — server resolves full code for that email. */
+  keyId?: string;
 }): Promise<{
   ok: boolean;
   key?: LicenseKey;
@@ -175,7 +178,12 @@ export async function remoteActivateLicense(input: {
     const response = await fetch("/api/access/activate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        email: input.email,
+        deviceId: input.deviceId,
+        code: input.code,
+        keyId: input.keyId,
+      }),
     });
     const payload = await parseJson<{
       ok: boolean;
