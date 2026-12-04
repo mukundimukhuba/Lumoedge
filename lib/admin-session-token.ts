@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import type { AdminActor, AdminRole } from "@/lib/admin-scope";
 
 const TOKEN_PREFIX = "leadmin.v1.";
 const DEFAULT_TTL_MS = 12 * 60 * 60 * 1000;
@@ -7,9 +8,7 @@ function getSigningSecret() {
   return process.env.ADMIN_API_SECRET?.trim() || "";
 }
 
-type TokenPayload = {
-  role: "superadmin";
-  email: string;
+export type AdminTokenPayload = AdminActor & {
   exp: number;
 };
 
@@ -19,15 +18,22 @@ function sign(payloadB64: string, secret: string) {
 
 export function mintAdminSessionToken(input: {
   email: string;
+  role: AdminRole;
+  name: string;
+  mentorId?: string | null;
   ttlMs?: number;
 }): string | null {
   const secret = getSigningSecret();
   if (!secret || secret.length < 16) return null;
-  const payload: TokenPayload = {
-    role: "superadmin",
+  const payload: AdminTokenPayload = {
+    role: input.role,
     email: input.email.trim().toLowerCase(),
+    name: input.name.trim() || (input.role === "superadmin" ? "Admin" : "Mentor"),
+    mentorId:
+      input.role === "mentor" ? (input.mentorId?.trim() || null) : null,
     exp: Date.now() + (input.ttlMs ?? DEFAULT_TTL_MS),
   };
+  if (payload.role === "mentor" && !payload.mentorId) return null;
   const payloadB64 = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
   );
@@ -38,7 +44,9 @@ export function isAdminSessionToken(value: string) {
   return value.startsWith(TOKEN_PREFIX);
 }
 
-export function verifyAdminSessionToken(token: string): TokenPayload | null {
+export function verifyAdminSessionToken(
+  token: string,
+): AdminTokenPayload | null {
   const secret = getSigningSecret();
   if (!secret || secret.length < 16) return null;
   if (!token.startsWith(TOKEN_PREFIX)) return null;
@@ -54,11 +62,26 @@ export function verifyAdminSessionToken(token: string): TokenPayload | null {
   try {
     const payload = JSON.parse(
       Buffer.from(payloadB64, "base64url").toString("utf8"),
-    ) as TokenPayload;
-    if (payload.role !== "superadmin") return null;
+    ) as Partial<AdminTokenPayload>;
+    if (payload.role !== "superadmin" && payload.role !== "mentor") return null;
     if (!payload.email || typeof payload.exp !== "number") return null;
     if (Date.now() > payload.exp) return null;
-    return payload;
+    if (payload.role === "mentor" && !payload.mentorId) return null;
+    return {
+      role: payload.role,
+      email: String(payload.email).trim().toLowerCase(),
+      name:
+        typeof payload.name === "string" && payload.name.trim()
+          ? payload.name.trim()
+          : payload.role === "superadmin"
+            ? "Admin"
+            : "Mentor",
+      mentorId:
+        payload.role === "mentor"
+          ? String(payload.mentorId).trim()
+          : null,
+      exp: payload.exp,
+    };
   } catch {
     return null;
   }

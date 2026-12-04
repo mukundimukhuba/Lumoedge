@@ -1,4 +1,5 @@
 import { adminAuthHeaders } from "@/lib/admin-session";
+import type { AdminActor } from "@/lib/admin-scope";
 import type {
   AdminState,
   BrokerConnection,
@@ -20,6 +21,7 @@ export async function remoteLoadAdminState(): Promise<{
   ok: boolean;
   backend: BackendMode;
   state?: AdminState;
+  session?: AdminActor;
   error?: string;
   unauthorized?: boolean;
 }> {
@@ -32,6 +34,7 @@ export async function remoteLoadAdminState(): Promise<{
       ok: boolean;
       backend?: BackendMode;
       state?: AdminState;
+      session?: AdminActor;
       error?: string;
     }>(response);
     if (!response.ok || !payload.ok || !payload.state) {
@@ -39,10 +42,18 @@ export async function remoteLoadAdminState(): Promise<{
         ok: false,
         backend: payload.backend ?? "unknown",
         error: payload.error ?? `HTTP ${response.status}`,
-        unauthorized: response.status === 401 || response.status === 503,
+        unauthorized:
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 503,
       };
     }
-    return { ok: true, backend: "supabase", state: payload.state };
+    return {
+      ok: true,
+      backend: "supabase",
+      state: payload.state,
+      session: payload.session,
+    };
   } catch (error) {
     return {
       ok: false,
@@ -54,7 +65,12 @@ export async function remoteLoadAdminState(): Promise<{
 
 export async function remoteSaveAdminState(
   state: AdminState,
-): Promise<{ ok: boolean; state?: AdminState; error?: string }> {
+): Promise<{
+  ok: boolean;
+  state?: AdminState;
+  session?: AdminActor;
+  error?: string;
+}> {
   try {
     const response = await fetch("/api/admin/state", {
       method: "PUT",
@@ -64,6 +80,7 @@ export async function remoteSaveAdminState(
     const payload = await parseJson<{
       ok: boolean;
       state?: AdminState;
+      session?: AdminActor;
       error?: string;
     }>(response);
     if (!response.ok || !payload.ok || !payload.state) {
@@ -72,7 +89,109 @@ export async function remoteSaveAdminState(
         error: payload.error ?? `HTTP ${response.status}`,
       };
     }
-    return { ok: true, state: payload.state };
+    return { ok: true, state: payload.state, session: payload.session };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteUpsertEa(
+  ea: ManagedEa,
+): Promise<{ ok: boolean; ea?: ManagedEa; error?: string }> {
+  try {
+    const response = await fetch("/api/admin/eas", {
+      method: "PUT",
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ea }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      ea?: ManagedEa;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.ea) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, ea: payload.ea };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteClaimDevice(input: {
+  email: string;
+  deviceId: string;
+  licenseKeyId?: string | null;
+  mode?: "claim" | "check";
+}): Promise<{ ok: boolean; error?: string; message?: string }> {
+  try {
+    const response = await fetch("/api/access/device", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      error?: string;
+      message?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+        message: payload.message,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export async function remoteActivateLicense(input: {
+  email: string;
+  code: string;
+  deviceId: string;
+}): Promise<{
+  ok: boolean;
+  key?: LicenseKey;
+  ea?: ManagedEa | null;
+  error?: string;
+  message?: string;
+}> {
+  try {
+    const response = await fetch("/api/access/activate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      key?: LicenseKey;
+      ea?: ManagedEa | null;
+      error?: string;
+      message?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.key) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+        message: payload.message,
+      };
+    }
+    return { ok: true, key: payload.key, ea: payload.ea ?? null };
   } catch (error) {
     return {
       ok: false,

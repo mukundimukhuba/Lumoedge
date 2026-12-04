@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAdminSecret } from "@/lib/admin-auth";
+import { requireSuperadmin } from "@/lib/admin-auth";
 import { updateMentorStatusDb } from "@/lib/admin-db";
 import type { MentorStatus } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
@@ -13,8 +13,8 @@ export async function PATCH(request: Request) {
       { status: 503 },
     );
   }
-  const denied = requireAdminSecret(request);
-  if (denied) return denied;
+  const auth = requireSuperadmin(request);
+  if (!auth.ok) return auth.response;
   try {
     const body = (await request.json()) as {
       id?: string;

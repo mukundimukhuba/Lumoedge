@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
+import type { AdminActor } from "@/lib/admin-scope";
 import {
   isAdminSessionToken,
   verifyAdminSessionToken,
@@ -31,49 +32,106 @@ function extractCredential(request: Request) {
   );
 }
 
+export type AdminAuthResult =
+  | { ok: true; actor: AdminActor }
+  | { ok: false; response: NextResponse };
+
 /**
- * Require admin unlock on mutating/admin service-role routes.
- * Accepts either ADMIN_API_SECRET or a short-lived superadmin session token
- * minted by /api/admin/login. Fail closed when the signing secret is missing.
+ * Resolve the admin actor for gated routes.
+ * Session tokens carry role (superadmin | mentor). Raw ADMIN_API_SECRET is
+ * treated as superadmin for ops tooling only.
  */
-export function requireAdminSecret(request: Request): NextResponse | null {
+export function resolveAdminActor(request: Request): AdminAuthResult {
   const expected = getAdminApiSecret();
   if (!expected || expected.length < 16) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "ADMIN_API_SECRET_NOT_CONFIGURED",
-        hint: "Set ADMIN_API_SECRET (≥16 chars) on the host. Portal login uses email/password; the secret only signs admin sessions.",
-      },
-      { status: 503 },
-    );
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          ok: false,
+          error: "ADMIN_API_SECRET_NOT_CONFIGURED",
+          hint: "Set ADMIN_API_SECRET (≥16 chars) on the host. Portal login uses email/password; the secret only signs admin sessions.",
+        },
+        { status: 503 },
+      ),
+    };
   }
 
   const header = extractCredential(request);
   if (!header) {
-    return NextResponse.json(
-      { ok: false, error: "UNAUTHORIZED" },
-      { status: 401 },
-    );
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { ok: false, error: "UNAUTHORIZED" },
+        { status: 401 },
+      ),
+    };
   }
 
   if (isAdminSessionToken(header)) {
     const payload = verifyAdminSessionToken(header);
     if (!payload) {
-      return NextResponse.json(
-        { ok: false, error: "UNAUTHORIZED" },
-        { status: 401 },
-      );
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { ok: false, error: "UNAUTHORIZED" },
+          { status: 401 },
+        ),
+      };
     }
-    return null;
+    return {
+      ok: true,
+      actor: {
+        role: payload.role,
+        email: payload.email,
+        name: payload.name,
+        mentorId: payload.mentorId,
+      },
+    };
   }
 
   if (!secretsEqual(header, expected)) {
-    return NextResponse.json(
-      { ok: false, error: "UNAUTHORIZED" },
-      { status: 401 },
-    );
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { ok: false, error: "UNAUTHORIZED" },
+        { status: 401 },
+      ),
+    };
   }
 
-  return null;
+  return {
+    ok: true,
+    actor: {
+      role: "superadmin",
+      email: "ops@lumoedge.local",
+      name: "Admin",
+      mentorId: null,
+    },
+  };
+}
+
+/**
+ * Require any valid admin unlock (superadmin or approved mentor).
+ * Prefer resolveAdminActor when the caller needs the role.
+ */
+export function requireAdminSecret(request: Request): NextResponse | null {
+  const result = resolveAdminActor(request);
+  return result.ok ? null : result.response;
+}
+
+/** Mentors / Subscription / Settings — full portal only. */
+export function requireSuperadmin(request: Request): AdminAuthResult {
+  const result = resolveAdminActor(request);
+  if (!result.ok) return result;
+  if (result.actor.role !== "superadmin") {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { ok: false, error: "FORBIDDEN" },
+        { status: 403 },
+      ),
+    };
+  }
+  return result;
 }
