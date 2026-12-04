@@ -47,8 +47,15 @@ create table if not exists public.le_eas (
   name text not null,
   image_data_url text,
   symbols text[] not null default '{}',
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  mentor_id text references public.le_mentors (id) on delete set null
 );
+
+alter table public.le_eas
+  add column if not exists mentor_id text references public.le_mentors (id)
+    on delete set null;
+
+create index if not exists le_eas_mentor_idx on public.le_eas (mentor_id);
 
 -- ---------------------------------------------------------------------------
 -- License keys (email + name + EA)
@@ -117,6 +124,19 @@ create index if not exists le_calendar_events_event_at_idx
   on public.le_calendar_events (event_at);
 
 -- ---------------------------------------------------------------------------
+-- One email → one device
+-- ---------------------------------------------------------------------------
+create table if not exists public.le_device_bindings (
+  email text primary key,
+  device_id text not null,
+  bound_at timestamptz not null default now(),
+  license_key_id text
+);
+
+create index if not exists le_device_bindings_device_idx
+  on public.le_device_bindings (device_id);
+
+-- ---------------------------------------------------------------------------
 -- Admin settings (singleton)
 -- ---------------------------------------------------------------------------
 create table if not exists public.le_admin_settings (
@@ -152,6 +172,7 @@ alter table public.le_license_keys enable row level security;
 alter table public.le_broker_connections enable row level security;
 alter table public.le_trade_pushes enable row level security;
 alter table public.le_calendar_events enable row level security;
+alter table public.le_device_bindings enable row level security;
 alter table public.le_admin_settings enable row level security;
 alter table public.waitlist enable row level security;
 
@@ -166,7 +187,7 @@ begin
       and tablename in (
         'le_mentors', 'le_subscribers', 'le_eas', 'le_license_keys',
         'le_broker_connections', 'le_trade_pushes', 'le_calendar_events',
-        'le_admin_settings', 'waitlist'
+        'le_device_bindings', 'le_admin_settings', 'waitlist'
       )
   loop
     execute format(

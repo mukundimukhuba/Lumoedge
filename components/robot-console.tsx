@@ -37,7 +37,9 @@ import {
   type ScanDirection,
 } from "@/lib/chart-scan";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
+import { getOrCreateDeviceId } from "@/lib/device-id";
 import {
+  remoteClaimDevice,
   remoteDismissTrade,
   remoteFetchCalendar,
   remoteFindMentor,
@@ -2758,10 +2760,15 @@ export function RobotConsole() {
         if (!cancelled) router.replace("/sign-in");
         return;
       }
-      const [remote, sub, mentor] = await Promise.all([
+      const [remote, sub, mentor, device] = await Promise.all([
         remoteKeyByCode(code),
         remoteFindSubscriber(email),
         remoteFindMentor(email),
+        remoteClaimDevice({
+          email,
+          deviceId: getOrCreateDeviceId(),
+          mode: "check",
+        }),
       ]);
       if (cancelled) return;
       const key = remote.key;
@@ -2771,7 +2778,14 @@ export function RobotConsole() {
       const approved =
         (mentor.ok && mentor.mentor?.status === "approved") ||
         (sub.ok && sub.subscriber?.status === "approved");
-      if (!approved || !key || key.status !== "active" || !emailOk || !eaOk) {
+      if (
+        !device.ok ||
+        !approved ||
+        !key ||
+        key.status !== "active" ||
+        !emailOk ||
+        !eaOk
+      ) {
         clearAccessSession();
         router.replace("/sign-in");
       }

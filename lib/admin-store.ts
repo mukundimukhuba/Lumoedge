@@ -28,6 +28,8 @@ export type ManagedEa = {
   imageDataUrl: string | null;
   symbols: string[];
   updatedAt: string;
+  /** Owning mentor — null for legacy/superadmin-managed robots. */
+  mentorId: string | null;
 };
 
 export type LicenseKey = {
@@ -174,6 +176,7 @@ export function seedAdminState(): AdminState {
     imageDataUrl: null,
     symbols: ["XAUUSD", "NAS100"],
     updatedAt: "2026-12-01T10:00:00.000Z",
+    mentorId: null,
   };
   const eaVolt: ManagedEa = {
     id: "ea_volt",
@@ -181,6 +184,7 @@ export function seedAdminState(): AdminState {
     imageDataUrl: null,
     symbols: ["EURUSD", "GBPUSD"],
     updatedAt: "2026-12-02T16:30:00.000Z",
+    mentorId: null,
   };
 
   const soon = new Date(Date.now() + 90_000).toISOString();
@@ -242,10 +246,15 @@ function normalizeState(raw: Partial<AdminState>): AdminState {
     ...mentor,
     contact: mentor.contact ?? "",
   }));
+  const eas = (raw.eas ?? seeded.eas).map((ea) => ({
+    ...ea,
+    mentorId: ea.mentorId ?? null,
+  }));
   return {
     ...seeded,
     ...raw,
     mentors,
+    eas,
     licenseKeys,
     subscribers,
     brokerConnections: raw.brokerConnections ?? seeded.brokerConnections,
@@ -291,6 +300,7 @@ export function newEa(partial?: Partial<ManagedEa>): ManagedEa {
     imageDataUrl: partial?.imageDataUrl ?? null,
     symbols: partial?.symbols ?? [],
     updatedAt: new Date().toISOString(),
+    mentorId: partial?.mentorId ?? null,
   };
 }
 

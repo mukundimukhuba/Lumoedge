@@ -37,6 +37,7 @@ type EaRow = {
   image_data_url: string | null;
   symbols: string[] | null;
   updated_at: string;
+  mentor_id?: string | null;
 };
 
 type LicenseRow = {
@@ -113,6 +114,7 @@ function mapEa(row: EaRow): ManagedEa {
     imageDataUrl: row.image_data_url,
     symbols: row.symbols ?? [],
     updatedAt: row.updated_at,
+    mentorId: row.mentor_id ?? null,
   };
 }
 
@@ -258,6 +260,7 @@ export async function persistAdminState(
     image_data_url: ea.imageDataUrl,
     symbols: ea.symbols,
     updated_at: ea.updatedAt,
+    mentor_id: ea.mentorId,
   }));
   const licenseRows = state.licenseKeys.map((key) => ({
     id: key.id,
@@ -339,12 +342,8 @@ export async function persistAdminState(
     new Set(subscriberRows.map((r) => r.id)),
     existing.subscribers.map((r) => r.id),
   );
-  // EAs referenced by licenses/trades — prune after dependents removed
-  await prune(
-    "le_eas",
-    new Set(eaRows.map((r) => r.id)),
-    existing.eas.map((r) => r.id),
-  );
+  // Never prune le_eas here — Manage EAs persists via dedicated upsert and
+  // accidental full-state PUTs must not wipe robots after refresh/logout.
   await prune(
     "le_mentors",
     new Set(mentorRows.map((r) => r.id)),
@@ -353,7 +352,6 @@ export async function persistAdminState(
 
   const upserts: Array<PromiseLike<{ error: { message: string } | null }>> = [
     supabase.from("le_mentors").upsert(mentorRows),
-    supabase.from("le_eas").upsert(eaRows),
     supabase.from("le_subscribers").upsert(subscriberRows),
     supabase.from("le_license_keys").upsert(licenseRows),
     supabase.from("le_broker_connections").upsert(brokerRows),
@@ -367,7 +365,207 @@ export async function persistAdminState(
     throwIfError(result.error, `upsert batch ${index}`);
   });
 
+  // Upsert EAs separately so a missing mentor_id column can fall back safely.
+  await upsertEaRows(supabase, eaRows);
+
   return fetchAdminState(supabase);
+}
+
+async function upsertEaRows(
+  supabase: SupabaseClient,
+  eaRows: Array<{
+    id: string;
+    name: string;
+    image_data_url: string | null;
+    symbols: string[];
+    updated_at: string;
+    mentor_id: string | null;
+  }>,
+) {
+  if (eaRows.length === 0) return;
+  const withMentor = await supabase.from("le_eas").upsert(eaRows);
+  if (!withMentor.error) return;
+  if (!/mentor_id/i.test(withMentor.error.message)) {
+    throwIfError(withMentor.error, "upsert eas");
+  }
+  const stripped = eaRows.map(
+    ({ mentor_id: _mentorId, ...row }) => row,
+  );
+  const fallback = await supabase.from("le_eas").upsert(stripped);
+  throwIfError(fallback.error, "upsert eas fallback");
+}
+
+/** Persist one EA permanently (no full-state prune). */
+export async function upsertManagedEaDb(ea: ManagedEa): Promise<ManagedEa> {
+  const supabase = createAdminClient();
+  const row = {
+    id: ea.id,
+    name: ea.name.trim(),
+    image_data_url: ea.imageDataUrl,
+    symbols: ea.symbols,
+    updated_at: ea.updatedAt || new Date().toISOString(),
+    mentor_id: ea.mentorId,
+  };
+  await upsertEaRows(supabase, [row]);
+  const saved = await findEaByIdDb(ea.id);
+  if (!saved) throw new Error("EA upsert did not persist");
+  return saved;
+}
+
+export async function deleteManagedEaDb(id: string): Promise<void> {
+  const supabase = createAdminClient();
+  const { error } = await supabase.from("le_eas").delete().eq("id", id);
+  throwIfError(error, "delete ea");
+}
+
+type DeviceBindingRow = {
+  email: string;
+  device_id: string;
+  bound_at: string;
+  license_key_id: string | null;
+};
+
+export type DeviceClaimResult =
+  | { ok: true; binding: { email: string; deviceId: string; boundAt: string } }
+  | { ok: false; error: "DEVICE_MISMATCH" | "INVALID_DEVICE" };
+
+/** First device to claim an email wins; other devices are rejected. */
+export async function claimDeviceBindingDb(input: {
+  email: string;
+  deviceId: string;
+  licenseKeyId?: string | null;
+}): Promise<DeviceClaimResult> {
+  const supabase = createAdminClient();
+  const email = input.email.trim().toLowerCase();
+  const deviceId = input.deviceId.trim();
+  if (!email || !email.includes("@")) {
+    return { ok: false, error: "INVALID_DEVICE" };
+  }
+  if (!deviceId || deviceId.length < 8) {
+    return { ok: false, error: "INVALID_DEVICE" };
+  }
+
+  const { data: existing, error: readError } = await supabase
+    .from("le_device_bindings")
+    .select("*")
+    .eq("email", email)
+    .maybeSingle();
+  throwIfError(readError, "read device binding");
+
+  if (existing) {
+    const row = existing as DeviceBindingRow;
+    if (row.device_id !== deviceId) {
+      return { ok: false, error: "DEVICE_MISMATCH" };
+    }
+    if (input.licenseKeyId && !row.license_key_id) {
+      const { error: patchError } = await supabase
+        .from("le_device_bindings")
+        .update({ license_key_id: input.licenseKeyId })
+        .eq("email", email);
+      throwIfError(patchError, "patch device binding license");
+    }
+    return {
+      ok: true,
+      binding: {
+        email: row.email,
+        deviceId: row.device_id,
+        boundAt: row.bound_at,
+      },
+    };
+  }
+
+  const boundAt = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("le_device_bindings")
+    .insert({
+      email,
+      device_id: deviceId,
+      bound_at: boundAt,
+      license_key_id: input.licenseKeyId ?? null,
+    })
+    .select("*")
+    .single();
+
+  if (error) {
+    // Race: another device claimed first — re-read and compare.
+    if (/duplicate|unique/i.test(error.message)) {
+      const { data: raced, error: racedError } = await supabase
+        .from("le_device_bindings")
+        .select("*")
+        .eq("email", email)
+        .maybeSingle();
+      throwIfError(racedError, "re-read device binding");
+      const row = raced as DeviceBindingRow | null;
+      if (!row || row.device_id !== deviceId) {
+        return { ok: false, error: "DEVICE_MISMATCH" };
+      }
+      return {
+        ok: true,
+        binding: {
+          email: row.email,
+          deviceId: row.device_id,
+          boundAt: row.bound_at,
+        },
+      };
+    }
+    throw new Error(`insert device binding: ${error.message}`);
+  }
+
+  const row = data as DeviceBindingRow;
+  return {
+    ok: true,
+    binding: {
+      email: row.email,
+      deviceId: row.device_id,
+      boundAt: row.bound_at,
+    },
+  };
+}
+
+export async function assertDeviceBindingDb(input: {
+  email: string;
+  deviceId: string;
+}): Promise<DeviceClaimResult> {
+  const supabase = createAdminClient();
+  const email = input.email.trim().toLowerCase();
+  const deviceId = input.deviceId.trim();
+  if (!email || !deviceId) return { ok: false, error: "INVALID_DEVICE" };
+
+  const { data, error } = await supabase
+    .from("le_device_bindings")
+    .select("*")
+    .eq("email", email)
+    .maybeSingle();
+  throwIfError(error, "assert device binding");
+
+  if (!data) {
+    // Not bound yet — claim on first successful check path.
+    return claimDeviceBindingDb({ email, deviceId });
+  }
+  const row = data as DeviceBindingRow;
+  if (row.device_id !== deviceId) {
+    return { ok: false, error: "DEVICE_MISMATCH" };
+  }
+  return {
+    ok: true,
+    binding: {
+      email: row.email,
+      deviceId: row.device_id,
+      boundAt: row.bound_at,
+    },
+  };
+}
+
+/** Superadmin-only: clear a device bind so the email can attach to a new device. */
+export async function clearDeviceBindingDb(email: string): Promise<boolean> {
+  const supabase = createAdminClient();
+  const needle = email.trim().toLowerCase();
+  const { error, count } = await supabase
+    .from("le_device_bindings")
+    .delete({ count: "exact" })
+    .eq("email", needle);
+  throwIfError(error, "clear device binding");
+  return (count ?? 0) > 0;
 }
 
 function escapeIlikeExact(value: string) {

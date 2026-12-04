@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  clearAccessSession,
   findEaById,
   loadAccessSession,
   loadActivatedEa,
@@ -19,7 +20,10 @@ import {
   type ManagedEa,
   type SubscriberStatus,
 } from "@/lib/admin-store";
+import { getOrCreateDeviceId } from "@/lib/device-id";
 import {
+  remoteActivateLicense,
+  remoteClaimDevice,
   remoteFindEa,
   remoteFindSubscriber,
   remoteKeyByCode,
@@ -88,6 +92,24 @@ export function AccessCover() {
         const session = loadAccessSession();
         if (session.name) setName(session.name);
         if (session.email) setEmail(session.email);
+        if (session.email) {
+          const device = await remoteClaimDevice({
+            email: session.email,
+            deviceId: getOrCreateDeviceId(),
+            mode: "check",
+          });
+          if (cancelled) return;
+          if (!device.ok) {
+            clearAccessSession();
+            setError(
+              device.message ??
+                "This email is already bound to another device. Access denied.",
+            );
+            setStep("cover");
+            setHydrated(true);
+            return;
+          }
+        }
         if (session.activatedAt && session.eaId) {
           const cached = loadActivatedEa();
           const ea =
@@ -191,6 +213,24 @@ export function AccessCover() {
       return;
     }
     setError(null);
+    const deviceId = getOrCreateDeviceId();
+    const device = await remoteClaimDevice({
+      email: trimmedEmail,
+      deviceId,
+      mode: "claim",
+    });
+    if (!device.ok) {
+      clearAccessSession();
+      setActivatedEa(null);
+      setActivatedCode(null);
+      setSelectedKey(null);
+      setError(
+        device.message ??
+          "This email is already bound to another device. Access denied.",
+      );
+      setStep("cover");
+      return;
+    }
     persistPartial({
       name: trimmedName,
       email: trimmedEmail,
@@ -218,24 +258,60 @@ export function AccessCover() {
     setStep("waiting");
   }
 
-  async function activateKey(key: LicenseKey, eaHint?: ManagedEa | null) {
+  async function activateKey(key: LicenseKey, _eaHint?: ManagedEa | null) {
+    const sessionEmail = normalizeEmail(email);
+    if (!sessionEmail) {
+      setError("Enter your email on the cover first.");
+      return;
+    }
+    // Matched-key list never returns full codes — require typed full code path.
+    const code = key.code?.trim() ?? "";
+    if (!code || code.includes("•")) {
+      setError("Paste the full license key to activate on this device.");
+      return;
+    }
+    const deviceId = getOrCreateDeviceId();
+    const activated = await remoteActivateLicense({
+      email: sessionEmail,
+      code,
+      deviceId,
+    });
+    if (!activated.ok || !activated.key) {
+      if (activated.error === "DEVICE_MISMATCH") {
+        clearAccessSession();
+        setActivatedEa(null);
+        setActivatedCode(null);
+        setSelectedKey(null);
+        setStep("cover");
+      }
+      setError(
+        activated.message ??
+          (activated.error === "DEVICE_MISMATCH"
+            ? "This email is already bound to another device. Access denied."
+            : activated.error === "EMAIL_MISMATCH"
+              ? "That key belongs to a different email."
+              : activated.error === "EA_MISSING"
+                ? "That license’s EA is missing from admin Manage EAs."
+                : "Could not activate license on this device."),
+      );
+      return;
+    }
     const ea =
-      eaHint ??
-      (await remoteFindEa(key.eaId)) ??
-      findEaById(key.eaId) ??
-      matchedKeys.find((row) => row.key.id === key.id)?.ea ??
+      activated.ea ??
+      (await remoteFindEa(activated.key.eaId)) ??
+      findEaById(activated.key.eaId) ??
       null;
     if (!ea) {
       setError("That license’s EA is missing from admin Manage EAs.");
       return;
     }
     setError(null);
-    setSelectedKey(key);
+    setSelectedKey(activated.key);
     setActivatedEa(ea);
-    setActivatedCode(key.code);
+    setActivatedCode(activated.key.code);
     persistPartial({
-      licenseKeyId: key.id,
-      licenseCode: key.code,
+      licenseKeyId: activated.key.id,
+      licenseCode: activated.key.code,
       eaId: ea.id,
       eaSnapshot: ea,
       activatedAt: new Date().toISOString(),

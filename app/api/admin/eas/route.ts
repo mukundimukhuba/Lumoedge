@@ -1,0 +1,116 @@
+import { NextResponse } from "next/server";
+import { resolveAdminActor } from "@/lib/admin-auth";
+import {
+  deleteManagedEaDb,
+  findEaByIdDb,
+  upsertManagedEaDb,
+} from "@/lib/admin-db";
+import type { ManagedEa } from "@/lib/admin-store";
+import { isAdminConfigured } from "@/lib/supabase/admin";
+
+export async function PUT(request: Request) {
+  if (!isAdminConfigured()) {
+    return NextResponse.json(
+      { ok: false, error: "SUPABASE_NOT_CONFIGURED" },
+      { status: 503 },
+    );
+  }
+  const auth = resolveAdminActor(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const body = (await request.json()) as { ea?: ManagedEa };
+    if (!body.ea?.id || !body.ea.name?.trim()) {
+      return NextResponse.json(
+        { ok: false, error: "ea with id + name required" },
+        { status: 400 },
+      );
+    }
+
+    const existing = await findEaByIdDb(body.ea.id);
+    if (auth.actor.role === "mentor") {
+      if (!auth.actor.mentorId) {
+        return NextResponse.json(
+          { ok: false, error: "UNAUTHORIZED" },
+          { status: 401 },
+        );
+      }
+      if (existing && existing.mentorId !== auth.actor.mentorId) {
+        return NextResponse.json(
+          { ok: false, error: "FORBIDDEN_EA" },
+          { status: 403 },
+        );
+      }
+    }
+
+    const ea: ManagedEa = {
+      ...body.ea,
+      name: body.ea.name.trim(),
+      symbols: body.ea.symbols ?? [],
+      updatedAt: new Date().toISOString(),
+      mentorId:
+        auth.actor.role === "mentor"
+          ? auth.actor.mentorId
+          : (body.ea.mentorId ?? existing?.mentorId ?? null),
+    };
+
+    const saved = await upsertManagedEaDb(ea);
+    return NextResponse.json({ ok: true, ea: saved });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : "EA save failed",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  if (!isAdminConfigured()) {
+    return NextResponse.json(
+      { ok: false, error: "SUPABASE_NOT_CONFIGURED" },
+      { status: 503 },
+    );
+  }
+  const auth = resolveAdminActor(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const url = new URL(request.url);
+    const body = (await request.json().catch(() => ({}))) as { id?: string };
+    const id = body.id?.trim() || url.searchParams.get("id")?.trim() || "";
+    if (!id) {
+      return NextResponse.json(
+        { ok: false, error: "id required" },
+        { status: 400 },
+      );
+    }
+
+    const existing = await findEaByIdDb(id);
+    if (!existing) {
+      return NextResponse.json({ ok: true, removed: 0 });
+    }
+    if (
+      auth.actor.role === "mentor" &&
+      existing.mentorId !== auth.actor.mentorId
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "FORBIDDEN_EA" },
+        { status: 403 },
+      );
+    }
+
+    await deleteManagedEaDb(id);
+    return NextResponse.json({ ok: true, removed: 1 });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : "EA delete failed",
+      },
+      { status: 500 },
+    );
+  }
+}

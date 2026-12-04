@@ -11,9 +11,12 @@ import {
 import { normalizeEmail } from "@/lib/access-store";
 import {
   clearAdminSecret,
+  loadAdminProfile,
   loadAdminSecret,
+  saveAdminProfile,
   saveAdminSecret,
 } from "@/lib/admin-session";
+import type { AdminActor } from "@/lib/admin-scope";
 import {
   EA_SYMBOL_OPTIONS,
   newCalendarEvent,
@@ -36,6 +39,7 @@ import {
   remoteSignUp,
   remoteUpdateMentorStatus,
   remoteUpdateSubscriberStatus,
+  remoteUpsertEa,
   type BackendMode,
 } from "@/lib/remote-admin";
 
@@ -50,20 +54,42 @@ type NavId =
   | "self-hosting"
   | "add-signal";
 
-const NAV: { id: NavId; label: string }[] = [
-  { id: "dashboard", label: "Dashboard" },
-  { id: "mentors", label: "Mentors" },
-  { id: "subscription", label: "Subscription" },
-  { id: "top-mentors", label: "Top mentors" },
-  { id: "manage-eas", label: "Manage EAs" },
-  { id: "license-keys", label: "License keys" },
-  { id: "settings", label: "Settings" },
-  { id: "self-hosting", label: "Self hosting" },
-  { id: "add-signal", label: "Add signal direction" },
+type NavItem = {
+  id: NavId;
+  label: string;
+  roles: Array<AdminActor["role"]>;
+  comingSoonFor?: Array<AdminActor["role"]>;
+};
+
+const NAV: NavItem[] = [
+  { id: "dashboard", label: "Dashboard", roles: ["superadmin", "mentor"] },
+  { id: "mentors", label: "Mentors", roles: ["superadmin"] },
+  { id: "subscription", label: "Subscription", roles: ["superadmin"] },
+  { id: "top-mentors", label: "Top mentors", roles: ["superadmin"] },
+  { id: "manage-eas", label: "Manage EAs", roles: ["superadmin", "mentor"] },
+  {
+    id: "license-keys",
+    label: "License keys",
+    roles: ["superadmin", "mentor"],
+  },
+  { id: "settings", label: "Settings", roles: ["superadmin"] },
+  {
+    id: "self-hosting",
+    label: "Self hosting",
+    roles: ["superadmin", "mentor"],
+    comingSoonFor: ["mentor"],
+  },
+  {
+    id: "add-signal",
+    label: "Add signal direction",
+    roles: ["superadmin", "mentor"],
+    comingSoonFor: ["mentor"],
+  },
 ];
 
 function useAdminState(unlocked: boolean) {
   const [state, setState] = useState<AdminState | null>(null);
+  const [session, setSession] = useState<AdminActor | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [backend, setBackend] = useState<BackendMode>("unknown");
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -74,6 +100,7 @@ function useAdminState(unlocked: boolean) {
     if (!unlocked) {
       setHydrated(false);
       setState(null);
+      setSession(null);
       setAuthError(null);
       return;
     }
@@ -87,6 +114,12 @@ function useAdminState(unlocked: boolean) {
           backendRef.current = "supabase";
           setBackend("supabase");
           setState(remote.state);
+          if (remote.session) {
+            setSession(remote.session);
+            saveAdminProfile(remote.session);
+          } else {
+            setSession(loadAdminProfile());
+          }
           setAuthError(null);
           // Mirror for same-tab local listeners during migration.
           saveAdminState(remote.state);
@@ -94,16 +127,22 @@ function useAdminState(unlocked: boolean) {
           backendRef.current = "unknown";
           setBackend("unknown");
           setState(null);
+          setSession(null);
           setAuthError(
             remote.error === "ADMIN_API_SECRET_NOT_CONFIGURED"
               ? "ADMIN_API_SECRET is not set on the host yet (≥16 chars on Vercel)."
-              : "Admin secret rejected. Check ADMIN_API_SECRET and try again.",
+              : remote.error === "MENTOR_PENDING"
+                ? "Your Mentors registration is still pending approval."
+                : remote.error === "MENTOR_DECLINED"
+                  ? "Your Mentors registration was declined."
+                  : "Admin session rejected. Sign in again.",
           );
         } else {
           // Do not fall open to localStorage admin — that was a free-access path.
           backendRef.current = "unknown";
           setBackend("unknown");
           setState(null);
+          setSession(null);
           setAuthError(
             remote.error ??
               "Could not load admin state from Supabase. Local fallback is disabled.",
@@ -164,6 +203,8 @@ function useAdminState(unlocked: boolean) {
 
   return {
     state,
+    session,
+    setSession,
     hydrated,
     update,
     backend,
@@ -216,22 +257,29 @@ function MentorStatusBadge({ status }: { status: MentorStatus }) {
 function DashboardPanel({
   state,
   backend,
+  role,
 }: {
   state: AdminState;
   backend: BackendMode;
+  role: AdminActor["role"];
 }) {
   const activeKeys = state.licenseKeys.filter((key) => key.status === "active")
     .length;
+  const isMentor = role === "mentor";
   return (
     <div>
       <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory sm:text-3xl">
         Dashboard
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Preview admin overview ·{" "}
-        {backend === "supabase" ? "Supabase" : "localStorage fallback"}
+        {isMentor
+          ? "Your license keys and EAs"
+          : "Preview admin overview"}{" "}
+        · {backend === "supabase" ? "Supabase" : "localStorage fallback"}
       </p>
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
+      <div
+        className={`mt-6 grid gap-3 ${isMentor ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
+      >
         <StatCard
           label="License keys generated"
           value={activeKeys}
@@ -242,16 +290,31 @@ function DashboardPanel({
           value={state.eas.length}
           hint="Managed robots"
         />
-        <StatCard
-          label="Subscribers"
-          value={
-            state.subscribers.filter(
-              (subscriber) => subscriber.status === "approved",
-            ).length
-          }
-          hint="Approved app access"
-        />
+        {isMentor ? null : (
+          <StatCard
+            label="Subscribers"
+            value={
+              state.subscribers.filter(
+                (subscriber) => subscriber.status === "approved",
+              ).length
+            }
+            hint="Approved app access"
+          />
+        )}
       </div>
+    </div>
+  );
+}
+
+function ComingSoonPanel({ title }: { title: string }) {
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        {title}
+      </h1>
+      <p className="mt-6 border border-line bg-ink-elevated px-4 py-8 text-center text-sm text-fog">
+        Coming soon
+      </p>
     </div>
   );
 }
@@ -598,16 +661,21 @@ function TopMentorsPanel({ state }: { state: AdminState }) {
 
 function ManageEasPanel({
   state,
+  mentorId,
   onSave,
+  busy,
 }: {
   state: AdminState;
-  onSave: (ea: ManagedEa, mode: "create" | "update") => void;
+  mentorId: string | null;
+  onSave: (ea: ManagedEa, mode: "create" | "update") => Promise<boolean>;
+  busy?: boolean;
 }) {
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [name, setName] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [symbols, setSymbols] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   function beginCreate() {
     setEditingId("new");
@@ -643,7 +711,7 @@ function ManageEasPanel({
     );
   }
 
-  function onSubmit(event: FormEvent) {
+  async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
@@ -654,24 +722,43 @@ function ManageEasPanel({
       setError("Select at least one symbol.");
       return;
     }
+    setSaving(true);
+    setError(null);
+    let draft: ManagedEa | null = null;
+    let mode: "create" | "update" = "create";
     if (editingId === "new") {
-      onSave(
-        newEa({ name: trimmed, imageDataUrl, symbols }),
-        "create",
-      );
+      draft = newEa({
+        name: trimmed,
+        imageDataUrl,
+        symbols,
+        mentorId: mentorId ?? null,
+      });
+      mode = "create";
     } else if (editingId) {
       const existing = state.eas.find((ea) => ea.id === editingId);
-      if (!existing) return;
-      onSave(
-        {
-          ...existing,
-          name: trimmed,
-          imageDataUrl,
-          symbols,
-          updatedAt: new Date().toISOString(),
-        },
-        "update",
-      );
+      if (!existing) {
+        setSaving(false);
+        return;
+      }
+      draft = {
+        ...existing,
+        name: trimmed,
+        imageDataUrl,
+        symbols,
+        mentorId: existing.mentorId ?? mentorId ?? null,
+        updatedAt: new Date().toISOString(),
+      };
+      mode = "update";
+    }
+    if (!draft) {
+      setSaving(false);
+      return;
+    }
+    const ok = await onSave(draft, mode);
+    setSaving(false);
+    if (!ok) {
+      setError("Could not save EA to Supabase. Try again.");
+      return;
     }
     setEditingId(null);
     setError(null);
@@ -685,14 +772,15 @@ function ManageEasPanel({
             Manage EAs
           </h1>
           <p className="mt-2 text-sm text-fog">
-            Create robots — name, image, symbols. Edits stay synced with license
-            keys.
+            Create robots — name, image, symbols. Saved permanently in
+            Supabase and stay synced with license keys.
           </p>
         </div>
         <button
           type="button"
           onClick={beginCreate}
-          className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+          disabled={busy || saving}
+          className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
         >
           Create robot
         </button>
@@ -764,14 +852,16 @@ function ManageEasPanel({
           <div className="mt-5 flex flex-wrap gap-2">
             <button
               type="submit"
-              className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+              disabled={busy || saving}
+              className="console-cta rounded-full px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
             >
-              Save
+              {saving ? "Saving…" : "Save"}
             </button>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setEditingId(null)}
-              className="rounded-full border border-line px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-mist uppercase"
+              className="rounded-full border border-line px-4 py-2 text-[0.68rem] font-semibold tracking-[0.12em] text-mist uppercase disabled:opacity-45"
             >
               Cancel
             </button>
@@ -780,6 +870,9 @@ function ManageEasPanel({
       ) : null}
 
       <ul className="mt-6 divide-y divide-line border-y border-line">
+        {state.eas.length === 0 ? (
+          <li className="py-6 text-sm text-fog">No EAs yet — create a robot.</li>
+        ) : null}
         {state.eas.map((ea) => {
           const keyCount = state.licenseKeys.filter(
             (key) => key.eaId === ea.id && key.status === "active",
@@ -1548,6 +1641,8 @@ export function AdminDashboard() {
   const [unlockBusy, setUnlockBusy] = useState(false);
   const {
     state,
+    session,
+    setSession,
     hydrated,
     update,
     backend,
@@ -1562,17 +1657,26 @@ export function AdminDashboard() {
   const [subBusy, setSubBusy] = useState(false);
   const [mentorBusy, setMentorBusy] = useState(false);
 
+  const role: AdminActor["role"] = session?.role ?? "superadmin";
+  const visibleNav = NAV.filter((item) => item.roles.includes(role));
+  const sidebarLabel =
+    role === "mentor" && session?.name?.trim()
+      ? session.name.trim()
+      : "Admin";
+
   useEffect(() => {
     const token = loadAdminSecret();
     // Only short-lived tokens from /api/admin/login unlock — never raw secrets
     // or leftover session values from older builds.
     if (token.startsWith("leadmin.v1.")) {
+      const profile = loadAdminProfile();
+      if (profile) setSession(profile);
       setUnlocked(true);
       return;
     }
     if (token) clearAdminSecret();
     setUnlocked(false);
-  }, []);
+  }, [setSession]);
 
   useEffect(() => {
     if (!unlocked) return;
@@ -1582,6 +1686,13 @@ export function AdminDashboard() {
       setUnlockError(authError);
     }
   }, [authError, unlocked]);
+
+  useEffect(() => {
+    const allowed = NAV.filter((item) => item.roles.includes(role)).some(
+      (item) => item.id === nav,
+    );
+    if (!allowed) setNav("dashboard");
+  }, [nav, role]);
 
   async function unlockWithPassword(input: {
     email: string;
@@ -1600,19 +1711,38 @@ export function AdminDashboard() {
         token?: string;
         error?: string;
         hint?: string;
+        role?: AdminActor["role"];
+        name?: string;
+        email?: string;
+        mentorId?: string | null;
       };
       if (!response.ok || !payload.ok || !payload.token) {
         setUnlockError(
           payload.error === "UNAUTHORIZED"
             ? "Invalid email or password."
-            : payload.hint
-              ? `${payload.error ?? "Unlock failed"} — ${payload.hint}`
-              : payload.error ?? `HTTP ${response.status}`,
+            : payload.error === "MENTOR_PENDING"
+              ? "Your Mentors registration is still pending approval."
+              : payload.error === "MENTOR_DECLINED"
+                ? "Your Mentors registration was declined."
+                : payload.hint
+                  ? `${payload.error ?? "Unlock failed"} — ${payload.hint}`
+                  : payload.error ?? `HTTP ${response.status}`,
         );
         setUnlockBusy(false);
         return;
       }
+      const profile: AdminActor = {
+        role: payload.role === "mentor" ? "mentor" : "superadmin",
+        email: (payload.email ?? input.email).trim().toLowerCase(),
+        name:
+          payload.name?.trim() ||
+          (payload.role === "mentor" ? "Mentor" : "Admin"),
+        mentorId:
+          payload.role === "mentor" ? (payload.mentorId ?? null) : null,
+      };
       saveAdminSecret(payload.token);
+      saveAdminProfile(profile);
+      setSession(profile);
       setUnlocked(true);
     } catch (error) {
       setUnlockError(
@@ -1664,7 +1794,7 @@ export function AdminDashboard() {
                 Lumoedge
               </p>
               <p className="mt-1 text-[0.65rem] tracking-[0.16em] text-fog uppercase">
-                Admin
+                {sidebarLabel}
               </p>
             </div>
             <button
@@ -1677,23 +1807,31 @@ export function AdminDashboard() {
             </button>
           </div>
           <nav className="mt-6 space-y-1">
-            {NAV.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setNav(item.id);
-                  setSidebarOpen(false);
-                }}
-                className={`block w-full rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
-                  nav === item.id
-                    ? "bg-white/8 font-semibold text-ivory"
-                    : "text-fog hover:bg-white/4 hover:text-mist"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+            {visibleNav.map((item) => {
+              const soon = item.comingSoonFor?.includes(role);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setNav(item.id);
+                    setSidebarOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
+                    nav === item.id
+                      ? "bg-white/8 font-semibold text-ivory"
+                      : "text-fog hover:bg-white/4 hover:text-mist"
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {soon ? (
+                    <span className="shrink-0 text-[0.58rem] font-semibold tracking-[0.08em] text-mist uppercase">
+                      Soon
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </nav>
           <button
             type="button"
@@ -1729,7 +1867,7 @@ export function AdminDashboard() {
               Menu
             </button>
             <p className="text-[0.65rem] tracking-[0.16em] text-fog uppercase">
-              Admin
+              {sidebarLabel}
             </p>
           </div>
 
@@ -1739,9 +1877,9 @@ export function AdminDashboard() {
             </p>
           ) : null}
           {nav === "dashboard" ? (
-            <DashboardPanel state={state} backend={backend} />
+            <DashboardPanel state={state} backend={backend} role={role} />
           ) : null}
-          {nav === "mentors" ? (
+          {nav === "mentors" && role === "superadmin" ? (
             <MentorsPanel
               state={state}
               busy={mentorBusy}
@@ -1776,7 +1914,7 @@ export function AdminDashboard() {
               }}
             />
           ) : null}
-          {nav === "subscription" ? (
+          {nav === "subscription" && role === "superadmin" ? (
             <SubscriptionPanel
               state={state}
               busy={subBusy}
@@ -1848,21 +1986,33 @@ export function AdminDashboard() {
               }}
             />
           ) : null}
-          {nav === "top-mentors" ? <TopMentorsPanel state={state} /> : null}
+          {nav === "top-mentors" && role === "superadmin" ? (
+            <TopMentorsPanel state={state} />
+          ) : null}
           {nav === "manage-eas" ? (
             <ManageEasPanel
               state={state}
-              onSave={(ea, mode) =>
-                update((current) => ({
+              mentorId={session?.mentorId ?? null}
+              onSave={async (ea, mode) => {
+                setSaveError(null);
+                const result = await remoteUpsertEa(ea);
+                if (!result.ok || !result.ea) {
+                  setSaveError(result.error ?? "Could not save EA");
+                  return false;
+                }
+                const saved = result.ea;
+                patchLocalAdmin((current) => ({
                   ...current,
                   eas:
-                    mode === "create"
-                      ? [ea, ...current.eas]
+                    mode === "create" ||
+                    !current.eas.some((item) => item.id === saved.id)
+                      ? [saved, ...current.eas.filter((item) => item.id !== saved.id)]
                       : current.eas.map((item) =>
-                          item.id === ea.id ? ea : item,
+                          item.id === saved.id ? saved : item,
                         ),
-                }))
-              }
+                }));
+                return true;
+              }}
             />
           ) : null}
           {nav === "license-keys" ? (
@@ -1870,7 +2020,10 @@ export function AdminDashboard() {
               state={state}
               onGenerate={(input) => {
                 // Create outside setState — StrictMode can run updaters twice.
-                const key = newLicenseKey(input);
+                const key = newLicenseKey({
+                  ...input,
+                  mentorId: session?.mentorId ?? null,
+                });
                 update((current) => ({
                   ...current,
                   licenseKeys: [key, ...current.licenseKeys],
@@ -1886,30 +2039,40 @@ export function AdminDashboard() {
               }
             />
           ) : null}
-          {nav === "settings" ? <SettingsPanel state={state} /> : null}
+          {nav === "settings" && role === "superadmin" ? (
+            <SettingsPanel state={state} />
+          ) : null}
           {nav === "self-hosting" ? (
-            <SelfHostingPanel
-              state={state}
-              onSendTrade={(input) => {
-                const trade = newTradePush(input);
-                update((current) => ({
-                  ...current,
-                  tradePushes: [trade, ...current.tradePushes],
-                }));
-              }}
-            />
+            role === "mentor" ? (
+              <ComingSoonPanel title="Self hosting" />
+            ) : (
+              <SelfHostingPanel
+                state={state}
+                onSendTrade={(input) => {
+                  const trade = newTradePush(input);
+                  update((current) => ({
+                    ...current,
+                    tradePushes: [trade, ...current.tradePushes],
+                  }));
+                }}
+              />
+            )
           ) : null}
           {nav === "add-signal" ? (
-            <AddSignalPanel
-              state={state}
-              onAdd={(input) => {
-                const event = newCalendarEvent(input);
-                update((current) => ({
-                  ...current,
-                  calendarEvents: [event, ...current.calendarEvents],
-                }));
-              }}
-            />
+            role === "mentor" ? (
+              <ComingSoonPanel title="Add signal direction" />
+            ) : (
+              <AddSignalPanel
+                state={state}
+                onAdd={(input) => {
+                  const event = newCalendarEvent(input);
+                  update((current) => ({
+                    ...current,
+                    calendarEvents: [event, ...current.calendarEvents],
+                  }));
+                }}
+              />
+            )
           ) : null}
         </main>
       </div>
