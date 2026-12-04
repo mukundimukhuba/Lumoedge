@@ -1314,7 +1314,7 @@ function AdminUnlockGate({
     }
     setPassword("");
     setInfo(
-      "Account created. A superadmin must approve you under Mentors before portal access.",
+      "Account created. Mentors must approve you before portal access.",
     );
     setView("signin");
   }
@@ -1328,7 +1328,7 @@ function AdminUnlockGate({
               Admin unlock
             </p>
             <h1 className="mt-2 font-display text-2xl font-semibold tracking-tight">
-              Superadmin sign in
+              Portal login
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-fog">
               Sign in with email and password to open Mentors approval and the
@@ -1456,7 +1456,7 @@ function AdminUnlockGate({
               Create account
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-fog">
-              Register for Mentors. A superadmin must approve you before portal
+              Register for Mentors. Mentors must approve you before portal
               access.
             </p>
             <form className="mt-6 space-y-4" onSubmit={onSignUp}>
@@ -1604,7 +1604,7 @@ export function AdminDashboard() {
       if (!response.ok || !payload.ok || !payload.token) {
         setUnlockError(
           payload.error === "UNAUTHORIZED"
-            ? "Invalid superadmin email or password."
+            ? "Invalid email or password."
             : payload.hint
               ? `${payload.error ?? "Unlock failed"} — ${payload.hint}`
               : payload.error ?? `HTTP ${response.status}`,

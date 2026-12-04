@@ -89,7 +89,7 @@ export async function ensureSuperadminUser(): Promise<{
       ok: false,
       created: false,
       updated: false,
-      error: error?.message ?? "Could not create superadmin",
+      error: error?.message ?? "Could not create portal login user",
     };
   }
   return { ok: true, created: true, updated: false, userId: data.user.id };
