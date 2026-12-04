@@ -31,7 +31,7 @@ import {
   remoteUpsertAccessRequest,
 } from "@/lib/remote-admin";
 
-type Step = "cover" | "waiting" | "license" | "activated";
+type Step = "cover" | "waiting" | "license";
 
 export function AccessCover() {
   const router = useRouter();
@@ -42,9 +42,6 @@ export function AccessCover() {
   const [matchedKeys, setMatchedKeys] = useState<
     { key: LicenseKey; eaName: string; ea?: ManagedEa | null }[]
   >([]);
-  const [selectedKey, setSelectedKey] = useState<LicenseKey | null>(null);
-  const [activatedEa, setActivatedEa] = useState<ManagedEa | null>(null);
-  const [activatedCode, setActivatedCode] = useState<string | null>(null);
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<SubscriberStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +75,6 @@ export function AccessCover() {
   async function goToLicense(emailValue: string) {
     const matched = await keysForEmail(emailValue);
     setMatchedKeys(matched);
-    setSelectedKey(null);
     setLicenseInput("");
     setSubscriptionStatus("approved");
     setError(null);
@@ -118,10 +114,8 @@ export function AccessCover() {
             findEaById(session.eaId);
           if (cancelled) return;
           if (ea) {
-            setActivatedEa(ea);
-            setActivatedCode(session.licenseCode);
-            setStep("activated");
-            setHydrated(true);
+            // Already licensed — skip EA ACTIVATED interstitial, open console.
+            router.replace("/app");
             return;
           }
         }
@@ -221,9 +215,6 @@ export function AccessCover() {
     });
     if (!device.ok) {
       clearAccessSession();
-      setActivatedEa(null);
-      setActivatedCode(null);
-      setSelectedKey(null);
       setError(
         device.message ??
           "This email is already bound to another device. Access denied.",
@@ -279,9 +270,6 @@ export function AccessCover() {
     if (!activated.ok || !activated.key) {
       if (activated.error === "DEVICE_MISMATCH") {
         clearAccessSession();
-        setActivatedEa(null);
-        setActivatedCode(null);
-        setSelectedKey(null);
         setStep("cover");
       }
       setError(
@@ -306,9 +294,6 @@ export function AccessCover() {
       return;
     }
     setError(null);
-    setSelectedKey(activated.key);
-    setActivatedEa(ea);
-    setActivatedCode(activated.key.code);
     persistPartial({
       licenseKeyId: activated.key.id,
       licenseCode: activated.key.code,
@@ -316,7 +301,8 @@ export function AccessCover() {
       eaSnapshot: ea,
       activatedAt: new Date().toISOString(),
     });
-    setStep("activated");
+    // Skip EA ACTIVATED / Open console interstitial — land on console with EA hero.
+    router.replace("/app");
   }
 
   async function onLicenseSubmit(event: FormEvent) {
@@ -375,10 +361,6 @@ export function AccessCover() {
             type="button"
             onClick={() => {
               setError(null);
-              if (step === "activated") {
-                setStep("license");
-                return;
-              }
               setStep("cover");
             }}
             className="text-sm text-fog transition-colors hover:text-ivory"
@@ -419,14 +401,6 @@ export function AccessCover() {
             onLicenseChange={setLicenseInput}
             onSubmit={onLicenseSubmit}
             onActivateMatched={activateKey}
-          />
-        ) : null}
-
-        {step === "activated" && activatedEa ? (
-          <ActivatedStep
-            ea={activatedEa}
-            licenseCode={activatedCode ?? selectedKey?.code ?? null}
-            onOpenConsole={() => router.push("/app")}
           />
         ) : null}
       </main>
@@ -672,54 +646,3 @@ function LicenseStep({
   );
 }
 
-function ActivatedStep({
-  ea,
-  licenseCode,
-  onOpenConsole,
-}: {
-  ea: ManagedEa;
-  licenseCode: string | null;
-  onOpenConsole: () => void;
-}) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center pt-6 text-center">
-      <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-edge uppercase">
-        EA activated
-      </p>
-      <div className="relative mt-6 h-40 w-40 overflow-hidden rounded-full border border-line bg-ink-elevated">
-        {ea.imageDataUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={ea.imageDataUrl}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        ) : (
-          <Image
-            src="/media/lumoedge-logo-robot.png"
-            alt=""
-            fill
-            sizes="160px"
-            className="object-cover object-center"
-          />
-        )}
-      </div>
-      <h1 className="mt-6 font-display text-3xl font-semibold tracking-tight text-ivory">
-        {ea.name}
-      </h1>
-      {licenseCode ? (
-        <p className="mt-2 font-mono text-sm text-fog">{licenseCode}</p>
-      ) : null}
-      <p className="mt-4 max-w-sm text-sm text-fog">
-        License linked. Open the console to host and run this EA.
-      </p>
-      <button
-        type="button"
-        onClick={onOpenConsole}
-        className="console-cta mt-8 rounded-full px-6 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-      >
-        Open console
-      </button>
-    </div>
-  );
-}
