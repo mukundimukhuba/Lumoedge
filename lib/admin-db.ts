@@ -518,7 +518,8 @@ export async function findMentorByEmailDb(
 
 /**
  * Create a Supabase Auth user + pending mentor (+ linked pending subscriber).
- * Uses service role so Mentors can approve before app access opens.
+ * Used by the admin portal “Create account” path; Mentors must approve before
+ * that account can unlock the portal. App cover access stays Name+Email only.
  */
 export async function registerCoverAccountDb(input: {
   name: string;

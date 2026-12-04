@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import { AccessCover } from "@/components/access-cover";
 
 export const metadata: Metadata = {
-  title: "Sign in",
+  title: "Get access",
   description:
-    "Sign in or create a Lumoedge account, wait for Mentors approval, then enter a license key.",
+    "Enter your name and email to request Lumoedge access, wait for approval, then enter a license key.",
 };
 
-/** Unauthenticated / locked users land on the cover login/signup surface. */
+/** App access cover — Name + Email only, then wait / license / console. */
 export default function HomePage() {
   return <AccessCover />;
 }
