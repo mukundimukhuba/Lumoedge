@@ -946,6 +946,23 @@ export async function findActiveKeyByCodeDb(
   return data ? mapLicense(data as LicenseRow) : null;
 }
 
+/** Active license by id — used for listed-key activation without exposing full codes. */
+export async function findActiveKeyByIdDb(
+  id: string,
+): Promise<LicenseKey | null> {
+  const supabase = createAdminClient();
+  const needle = id.trim();
+  if (!needle) return null;
+  const { data, error } = await supabase
+    .from("le_license_keys")
+    .select("*")
+    .eq("status", "active")
+    .eq("id", needle)
+    .maybeSingle();
+  throwIfError(error, "license by id");
+  return data ? mapLicense(data as LicenseRow) : null;
+}
+
 export async function findEaByIdDb(eaId: string): Promise<ManagedEa | null> {
   const supabase = createAdminClient();
   const { data, error } = await supabase

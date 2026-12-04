@@ -255,17 +255,19 @@ export function AccessCover() {
       setError("Enter your email on the cover first.");
       return;
     }
-    // Matched-key list never returns full codes — require typed full code path.
+    // Listing redacts codes (LE-••••-…). ACTIVATE EA sends key id; the
+    // server resolves the full code only when holder email matches.
     const code = key.code?.trim() ?? "";
-    if (!code || code.includes("•")) {
-      setError("Paste the full license key to activate on this device.");
+    const redacted = !code || code.includes("•");
+    if (redacted && !key.id) {
+      setError("Could not activate — missing license id. Paste the full key.");
       return;
     }
     const deviceId = getOrCreateDeviceId();
     const activated = await remoteActivateLicense({
       email: sessionEmail,
-      code,
       deviceId,
+      ...(redacted ? { keyId: key.id } : { code }),
     });
     if (!activated.ok || !activated.key) {
       if (activated.error === "DEVICE_MISMATCH") {
@@ -280,7 +282,9 @@ export function AccessCover() {
               ? "That key belongs to a different email."
               : activated.error === "EA_MISSING"
                 ? "That license’s EA is missing from admin Manage EAs."
-                : "Could not activate license on this device."),
+                : activated.error === "NOT_APPROVED"
+                  ? "Your access request is not approved yet."
+                  : "Could not activate license on this device."),
       );
       return;
     }
@@ -582,12 +586,12 @@ function LicenseStep({
         License
       </p>
       <h1 className="mt-2 font-display text-3xl font-semibold tracking-tight text-ivory">
-        Enter license key
+        Activate your license
       </h1>
       <p className="mt-3 text-sm leading-relaxed text-fog">
-        Use a key generated in the admin portal for{" "}
-        <span className="text-ivory">{email}</span>. Matching keys for this
-        email appear below.
+        Keys generated in the admin portal for{" "}
+        <span className="text-ivory">{email}</span> appear below. Tap
+        Activate EA — no need to paste the full code.
       </p>
 
       {matchedKeys.length > 0 ? (
@@ -620,10 +624,14 @@ function LicenseStep({
         </p>
       )}
 
+      {error ? (
+        <p className="mt-4 text-sm text-signal">{error}</p>
+      ) : null}
+
       <form onSubmit={onSubmit} className="mt-8 space-y-4">
         <label className="block">
           <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-            License key
+            Or paste a license key
           </span>
           <input
             value={licenseInput}
@@ -634,12 +642,11 @@ function LicenseStep({
             className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3.5 font-mono text-sm text-ivory outline-none focus:border-signal/45"
           />
         </label>
-        {error ? <p className="text-sm text-signal">{error}</p> : null}
         <button
           type="submit"
           className="w-full rounded-full border border-line px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-mist uppercase transition-colors hover:border-mist/50 hover:text-ivory"
         >
-          Activate EA
+          Activate pasted key
         </button>
       </form>
     </div>

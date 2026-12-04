@@ -36,7 +36,8 @@ export async function GET(request: Request) {
     }
 
     // Do not return full license codes by email — that leaked usable keys
-    // to anyone who knew (or guessed) a holder address.
+    // to anyone who knew (or guessed) a holder address. Listed ACTIVATE EA
+    // uses key id + matching email on /api/access/activate instead.
     const keys = await findActiveKeysForEmailDb(email);
     const matched = await Promise.all(
       keys.map(async (key) => {
@@ -52,7 +53,7 @@ export async function GET(request: Request) {
           ea: ea
             ? { ...ea, imageDataUrl: null }
             : null,
-          activateReady: false,
+          activateReady: true,
         };
       }),
     );
@@ -60,7 +61,7 @@ export async function GET(request: Request) {
       ok: true,
       matched,
       count: keys.length,
-      hint: "Paste the full license code to activate — email lookup never returns usable codes.",
+      hint: "Tap ACTIVATE EA on a listed key — full codes stay server-side.",
     });
   } catch (error) {
     return NextResponse.json(
