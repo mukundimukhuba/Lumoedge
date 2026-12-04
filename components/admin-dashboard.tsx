@@ -87,6 +87,25 @@ const NAV: NavItem[] = [
   },
 ];
 
+function authErrorMessage(error: string | undefined) {
+  if (error === "ADMIN_API_SECRET_NOT_CONFIGURED") {
+    return "ADMIN_API_SECRET is not set on the host yet (≥16 chars on Vercel).";
+  }
+  if (error === "MENTOR_PENDING") {
+    return "Your Mentors registration is still pending approval.";
+  }
+  if (error === "MENTOR_DECLINED") {
+    return "Your Mentors registration was declined.";
+  }
+  if (error === "UNAUTHORIZED" || error === "FORBIDDEN") {
+    return "Admin session rejected. Sign in again.";
+  }
+  return (
+    error ??
+    "Could not load admin state from Supabase. Local fallback is disabled."
+  );
+}
+
 function useAdminState(unlocked: boolean) {
   const [state, setState] = useState<AdminState | null>(null);
   const [session, setSession] = useState<AdminActor | null>(null);
@@ -102,6 +121,8 @@ function useAdminState(unlocked: boolean) {
       setState(null);
       setSession(null);
       setAuthError(null);
+      backendRef.current = "unknown";
+      setBackend("unknown");
       return;
     }
     let cancelled = false;
@@ -128,25 +149,14 @@ function useAdminState(unlocked: boolean) {
           setBackend("unknown");
           setState(null);
           setSession(null);
-          setAuthError(
-            remote.error === "ADMIN_API_SECRET_NOT_CONFIGURED"
-              ? "ADMIN_API_SECRET is not set on the host yet (≥16 chars on Vercel)."
-              : remote.error === "MENTOR_PENDING"
-                ? "Your Mentors registration is still pending approval."
-                : remote.error === "MENTOR_DECLINED"
-                  ? "Your Mentors registration was declined."
-                  : "Admin session rejected. Sign in again.",
-          );
+          setAuthError(authErrorMessage(remote.error));
         } else {
           // Do not fall open to localStorage admin — that was a free-access path.
           backendRef.current = "unknown";
           setBackend("unknown");
           setState(null);
           setSession(null);
-          setAuthError(
-            remote.error ??
-              "Could not load admin state from Supabase. Local fallback is disabled.",
-          );
+          setAuthError(authErrorMessage(remote.error));
         }
         setHydrated(true);
       })();
@@ -272,10 +282,8 @@ function DashboardPanel({
         Dashboard
       </h1>
       <p className="mt-2 text-sm text-fog">
-        {isMentor
-          ? "Your license keys and EAs"
-          : "Preview admin overview"}{" "}
-        · {backend === "supabase" ? "Supabase" : "localStorage fallback"}
+        {isMentor ? "Your license keys and EAs" : "Admin overview"}
+        {backend === "supabase" ? " · Supabase" : ""}
       </p>
       <div
         className={`mt-6 grid gap-3 ${isMentor ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
@@ -1636,7 +1644,12 @@ function AdminUnlockGate({
 }
 
 export function AdminDashboard() {
+  // Fail closed on every deploy (preview + production): Portal login until
+  // /api/admin/state accepts a signed leadmin.v1 session. Never open from
+  // localStorage/seed stubs alone.
   const [unlocked, setUnlocked] = useState(false);
+  // Start idle so SSR / first paint is Portal login, never Dashboard.
+  const [sessionProbe, setSessionProbe] = useState<"idle" | "checking">("idle");
   const [unlockError, setUnlockError] = useState<string | null>(null);
   const [unlockBusy, setUnlockBusy] = useState(false);
   const {
@@ -1665,17 +1678,44 @@ export function AdminDashboard() {
       : "Admin";
 
   useEffect(() => {
+    let cancelled = false;
     const token = loadAdminSecret();
-    // Only short-lived tokens from /api/admin/login unlock — never raw secrets
-    // or leftover session values from older builds.
-    if (token.startsWith("leadmin.v1.")) {
-      const profile = loadAdminProfile();
-      if (profile) setSession(profile);
-      setUnlocked(true);
+    // Only short-lived tokens from /api/admin/login may be considered — and
+    // only after the server accepts them. Never unlock from raw secrets or
+    // leftover values from older builds.
+    if (!token.startsWith("leadmin.v1.")) {
+      if (token) clearAdminSecret();
+      setUnlocked(false);
+      setSessionProbe("idle");
       return;
     }
-    if (token) clearAdminSecret();
-    setUnlocked(false);
+
+    setSessionProbe("checking");
+    void (async () => {
+      const remote = await remoteLoadAdminState();
+      if (cancelled) return;
+      if (remote.ok && remote.state) {
+        if (remote.session) {
+          saveAdminProfile(remote.session);
+          setSession(remote.session);
+        } else {
+          const profile = loadAdminProfile();
+          if (profile) setSession(profile);
+        }
+        setUnlockError(null);
+        setUnlocked(true);
+        setSessionProbe("idle");
+        return;
+      }
+      clearAdminSecret();
+      setUnlocked(false);
+      setUnlockError(authErrorMessage(remote.error));
+      setSessionProbe("idle");
+    })();
+
+    return () => {
+      cancelled = true;
+    };
   }, [setSession]);
 
   useEffect(() => {
@@ -1684,6 +1724,7 @@ export function AdminDashboard() {
       clearAdminSecret();
       setUnlocked(false);
       setUnlockError(authError);
+      setSessionProbe("idle");
     }
   }, [authError, unlocked]);
 
@@ -1744,12 +1785,22 @@ export function AdminDashboard() {
       saveAdminProfile(profile);
       setSession(profile);
       setUnlocked(true);
+      setSessionProbe("idle");
     } catch (error) {
       setUnlockError(
         error instanceof Error ? error.message : "Could not unlock admin.",
       );
     }
     setUnlockBusy(false);
+  }
+
+  // Always Portal login first — never Dashboard/Mentors without a verified session.
+  if (sessionProbe === "checking") {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-ink text-fog">
+        Checking portal session…
+      </div>
+    );
   }
 
   if (!unlocked) {
