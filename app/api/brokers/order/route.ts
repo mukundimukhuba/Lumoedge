@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { orderSymbolCandidates } from "@/lib/chart-scan";
-import { getMt5ApiBases } from "@/lib/mt5-brokers";
+import { orderMt5Bases } from "@/lib/mt5-brokers";
+import { isMt5TokenError, mt5Get } from "@/lib/mt5-rest";
 
 /** MT5 OrderSend operations: 0 Buy, 1 Sell */
 const OPERATION_BY_DIRECTION = {
@@ -15,6 +16,11 @@ type OrderBody = {
   volume?: number | string;
   comment?: string;
   slippage?: number | string;
+  apiBase?: string;
+  stoploss?: number | string;
+  takeprofit?: number | string;
+  /** Which TP leg this fill targets (1–3). Informational in response. */
+  tpIndex?: number | string;
 };
 
 async function orderSend(
@@ -26,9 +32,11 @@ async function orderSend(
     volume: number;
     comment: string;
     slippage: number;
+    stoploss?: number;
+    takeprofit?: number;
   },
 ): Promise<{ ok: true; raw: unknown; source: string } | { ok: false; error: string }> {
-  const url =
+  let url =
     `${base}/OrderSendSafe?id=${encodeURIComponent(params.token)}` +
     `&symbol=${encodeURIComponent(params.symbol)}` +
     `&operation=${encodeURIComponent(String(params.operation))}` +
@@ -36,8 +44,19 @@ async function orderSend(
     `&slippage=${encodeURIComponent(String(params.slippage))}` +
     `&comment=${encodeURIComponent(params.comment)}`;
 
+  if (typeof params.stoploss === "number" && Number.isFinite(params.stoploss) && params.stoploss > 0) {
+    url += `&stoploss=${encodeURIComponent(String(params.stoploss))}`;
+  }
+  if (
+    typeof params.takeprofit === "number" &&
+    Number.isFinite(params.takeprofit) &&
+    params.takeprofit > 0
+  ) {
+    url += `&takeprofit=${encodeURIComponent(String(params.takeprofit))}`;
+  }
+
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20_000);
+  const timer = setTimeout(() => controller.abort(), 45_000);
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -56,7 +75,6 @@ async function orderSend(
     }
 
     if (response.status === 200) {
-      // ExceptionResult sometimes still returns under 200/201
       if (json && typeof json === "object") {
         const row = json as { code?: unknown; message?: unknown };
         if (typeof row.code === "string" && row.message) {
@@ -111,6 +129,14 @@ export async function POST(request: Request) {
   const volume = Number(body.volume);
   const comment = String(body.comment ?? "lumoedge~lumoedge").trim().slice(0, 31);
   const slippage = Number(body.slippage ?? 30);
+  const apiBase = String(body.apiBase ?? "").trim() || null;
+  const stoplossRaw = Number(body.stoploss);
+  const takeprofitRaw = Number(body.takeprofit);
+  const stoploss =
+    Number.isFinite(stoplossRaw) && stoplossRaw > 0 ? stoplossRaw : undefined;
+  const takeprofit =
+    Number.isFinite(takeprofitRaw) && takeprofitRaw > 0 ? takeprofitRaw : undefined;
+  const tpIndex = Math.max(1, Math.min(3, Math.floor(Number(body.tpIndex) || 3)));
 
   if (!token) {
     return NextResponse.json(
@@ -142,9 +168,30 @@ export async function POST(request: Request) {
     );
   }
 
+  // Soft session check on the pinned host first (ConnectEx token id).
+  const summary = await mt5Get(
+    `/AccountSummary?id=${encodeURIComponent(token)}`,
+    apiBase,
+    12_000,
+  );
+  if (!summary.ok && summary.code === "RECONNECT") {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "MT5 session expired or invalid. Reconnect the broker under metatrader, then Execute again.",
+        code: "RECONNECT",
+        detail: summary.error,
+      },
+      { status: 401 },
+    );
+  }
+
   const operation = OPERATION_BY_DIRECTION[directionRaw];
-  const bases = getMt5ApiBases();
+  const bases = orderMt5Bases(apiBase || (summary.ok ? summary.source : null));
   const errors: string[] = [];
+  let sawTokenError = false;
+  let sawOtherError = false;
 
   for (const symbol of symbols) {
     for (const base of bases) {
@@ -155,6 +202,8 @@ export async function POST(request: Request) {
         volume,
         comment,
         slippage: Number.isFinite(slippage) ? slippage : 30,
+        stoploss,
+        takeprofit,
       });
       if (result.ok) {
         return NextResponse.json({
@@ -166,26 +215,32 @@ export async function POST(request: Request) {
           direction: directionRaw,
           volume,
           comment,
+          stoploss: stoploss ?? null,
+          takeprofit: takeprofit ?? null,
+          tpIndex,
+          operation,
         });
       }
       errors.push(`${base} ${symbol}: ${result.error}`);
-      if (
-        /token|not connected|unauthorized|invalid id|session|client with id/i.test(
-          result.error,
-        )
-      ) {
-        return NextResponse.json(
-          {
-            ok: false,
-            error:
-              "MT5 session expired or invalid. Reconnect the broker under metatrader, then Execute again.",
-            code: "RECONNECT",
-            detail: result.error,
-          },
-          { status: 401 },
-        );
+      if (isMt5TokenError(result.error)) {
+        sawTokenError = true;
+      } else {
+        sawOtherError = true;
       }
     }
+  }
+
+  if (sawTokenError && !sawOtherError) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "MT5 session expired or invalid. Reconnect the broker under metatrader, then Execute again.",
+        code: "RECONNECT",
+        detail: errors.slice(0, 6),
+      },
+      { status: 401 },
+    );
   }
 
   return NextResponse.json(

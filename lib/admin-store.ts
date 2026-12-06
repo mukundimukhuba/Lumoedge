@@ -62,6 +62,8 @@ export type ActiveBrokerLink = {
   login: string;
   /** Bridge session token from Connect/ConnectEx — never show in UI. */
   token?: string | null;
+  /** Host that minted `token` (ConnectEx source). Required for OrderSend. */
+  apiBase?: string | null;
 };
 
 export type TradePush = {
@@ -434,6 +436,7 @@ export function loadActiveBrokerLink(): ActiveBrokerLink | null {
       logoUrl:
         parsed.logoUrl || brokerLogoUrl(parsed.companyName, domain),
       token: typeof parsed.token === "string" ? parsed.token : null,
+      apiBase: typeof parsed.apiBase === "string" ? parsed.apiBase : null,
     };
   } catch {
     return null;

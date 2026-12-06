@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
-import { getMt5ApiBases } from "@/lib/mt5-brokers";
+import { orderMt5Bases } from "@/lib/mt5-brokers";
 
 /** Best-effort bridge Disconnect — client already cleared local broker link. */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const id = (searchParams.get("id") || "").trim();
+  const apiBase = (searchParams.get("apiBase") || searchParams.get("source") || "").trim();
   if (!id) {
     return NextResponse.json(
       { ok: false, error: "Missing connection token" },
@@ -12,7 +13,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const bases = getMt5ApiBases();
+  const bases = orderMt5Bases(apiBase || null);
   for (const base of bases) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);

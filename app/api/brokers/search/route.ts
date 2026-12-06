@@ -62,7 +62,7 @@ export async function GET(request: Request) {
       ok: false,
       error: "Broker search unreachable",
       detail: errors,
-      hint: "Set MT5_API_BASE to a live MT5 REST host (default http://134.209.68.188).",
+      hint: "Set MT5_API_BASE to a live MT5 REST host (default http://142.93.68.250).",
     },
     { status: 502 },
   );
