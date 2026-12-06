@@ -30,7 +30,7 @@ export type TradeLevels = {
   method: "atr-structure";
 };
 
-/** M15 — preferred structure/ATR timeframe (tight risk, not daily extremes). */
+/** M15 — preferred structure/ATR timeframe (realistic risk, not daily extremes). */
 export const LEVELS_TIMEFRAME_M15 = 15;
 /** Kept for callers that still reference the old helper name. */
 export const D1_MINUTES = 1440;
@@ -94,15 +94,16 @@ export function averageTrueRange(
 
 /** Soft cap so a single stop cannot span a huge % of price (account blow-up guard). */
 function maxRiskFraction(entry: number): number {
-  if (entry >= 1000) return 0.004; // gold / indices-ish → 0.4%
-  if (entry >= 100) return 0.006;
-  if (entry >= 10) return 0.008;
-  return 0.012; // FX majors → ~1.2%
+  // Gold needs room beyond scalp noise (~0.9%); FX stays wider % but still capped.
+  if (entry >= 1000) return 0.009; // gold / indices-ish → 0.9%
+  if (entry >= 100) return 0.01;
+  if (entry >= 10) return 0.012;
+  return 0.015; // FX majors → ~1.5%
 }
 
 /**
  * Realistic SL from recent M15 structure + ATR, then TP1/TP2/TP3 at 1R / 1.5R / 2R.
- * Prefer tight risk — never expand to daily extremes.
+ * Prefer structure/ATR breathing room — not scalp-tight, not daily extremes.
  */
 export function computeTradeLevels(input: {
   symbol: string;
@@ -124,8 +125,8 @@ export function computeTradeLevels(input: {
   const atr = averageTrueRange(input.bars, 14);
   if (atr === null) return null;
 
-  // Recent structure window (last ~8 bars) — local swing, not full daily range.
-  const structure = input.bars.slice(-Math.min(8, input.bars.length));
+  // Recent structure window (last ~12 M15 bars ≈ 3h) — swing beyond scalp noise.
+  const structure = input.bars.slice(-Math.min(12, input.bars.length));
   const highs: number[] = [];
   const lows: number[] = [];
   for (const bar of structure) {
@@ -138,47 +139,48 @@ export function computeTradeLevels(input: {
 
   const swingHigh = Math.max(...highs);
   const swingLow = Math.min(...lows);
-  const buffer = Math.max(atr * 0.15, point * 5);
+  const buffer = Math.max(atr * 0.2, point * 5);
 
-  // ATR band for a tight stop (about 1 ATR beyond entry as outer bound).
+  // ATR band ~1.75 ATR beyond entry — room for M15 noise on gold.
   const atrStop =
-    input.direction === "buy" ? entry - atr * 1.0 : entry + atr * 1.0;
+    input.direction === "buy" ? entry - atr * 1.75 : entry + atr * 1.75;
 
   let stopLoss: number;
   if (input.direction === "buy") {
     const structureStop = swingLow - buffer;
-    // Take the tighter of structure vs ATR (closer to entry = less risk).
-    stopLoss = Math.max(structureStop, atrStop);
-    if (stopLoss >= entry) stopLoss = entry - Math.max(atr * 0.6, point * 10);
+    // Prefer the wider of structure vs ATR (farther from entry = breathing room).
+    stopLoss = Math.min(structureStop, atrStop);
+    if (stopLoss >= entry) stopLoss = entry - Math.max(atr * 1.25, point * 10);
   } else {
     const structureStop = swingHigh + buffer;
-    stopLoss = Math.min(structureStop, atrStop);
-    if (stopLoss <= entry) stopLoss = entry + Math.max(atr * 0.6, point * 10);
+    stopLoss = Math.max(structureStop, atrStop);
+    if (stopLoss <= entry) stopLoss = entry + Math.max(atr * 1.25, point * 10);
   }
 
   let risk = Math.abs(entry - stopLoss);
   if (!Number.isFinite(risk) || risk <= 0) return null;
 
-  // Floor: avoid microscopic stops that brokers reject / noise-stop.
-  const minRisk = Math.max(atr * 0.35, point * 10);
+  // Soft % cap first so the ATR floor cannot exceed the account-safe ceiling.
+  const softCap = entry * maxRiskFraction(entry);
+  // Floor: ≥1.25 ATR, gold absolute ≥15 pts — kills scalp-tight ~8pt stops.
+  const goldFloor = entry >= 1000 ? 15 : 0;
+  const minRisk = Math.min(
+    Math.max(atr * 1.25, goldFloor, point * 10),
+    softCap,
+  );
+  // Ceiling: soft % or ~2.5 ATR, never below the floor.
+  const maxRisk = Math.max(minRisk, Math.min(atr * 2.5, softCap));
   if (risk < minRisk) {
     risk = minRisk;
     stopLoss =
       input.direction === "buy" ? entry - risk : entry + risk;
-  }
-
-  // Ceiling: never let SL span more than the soft price % cap or 1.25 ATR.
-  const maxRisk = Math.min(
-    atr * 1.25,
-    entry * maxRiskFraction(entry),
-  );
-  if (risk > maxRisk) {
+  } else if (risk > maxRisk) {
     risk = maxRisk;
     stopLoss =
       input.direction === "buy" ? entry - risk : entry + risk;
   }
 
-  // Modest targets — 1R / 1.5R / 2R (not 1:3 daily extremes).
+  // Proportional targets — 1R / 1.5R / 2R scale with the widened risk.
   const tp1 =
     input.direction === "buy" ? entry + risk * 1 : entry - risk * 1;
   const tp2 =
