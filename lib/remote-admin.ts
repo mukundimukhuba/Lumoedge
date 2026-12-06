@@ -175,15 +175,25 @@ export async function remoteActivateLicense(input: {
   message?: string;
 }> {
   try {
+    const payloadBody: {
+      email: string;
+      deviceId: string;
+      code?: string;
+      keyId?: string;
+    } = {
+      email: input.email,
+      deviceId: input.deviceId,
+    };
+    // Listed activate must send keyId only — never a redacted/empty code.
+    if (input.keyId?.trim()) {
+      payloadBody.keyId = input.keyId.trim();
+    } else if (input.code?.trim()) {
+      payloadBody.code = input.code.trim();
+    }
     const response = await fetch("/api/access/activate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        email: input.email,
-        deviceId: input.deviceId,
-        code: input.code,
-        keyId: input.keyId,
-      }),
+      body: JSON.stringify(payloadBody),
     });
     const payload = await parseJson<{
       ok: boolean;
