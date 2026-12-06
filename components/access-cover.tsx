@@ -216,8 +216,10 @@ export function AccessCover() {
     if (!device.ok) {
       clearAccessSession();
       setError(
-        device.message ??
-          "This email is already bound to another device. Access denied.",
+        device.error === "DEVICE_MISMATCH"
+          ? "This email is already bound to another device. Open Lumoedge on that device to Activate EA — pasting the key on a new device will not unlock it."
+          : (device.message ??
+            "This email is already bound to another device. Access denied."),
       );
       setStep("cover");
       return;
@@ -249,25 +251,42 @@ export function AccessCover() {
     setStep("waiting");
   }
 
-  async function activateKey(key: LicenseKey, _eaHint?: ManagedEa | null) {
+  async function activateKey(
+    key: LicenseKey,
+    options: { source: "listed" | "paste"; eaHint?: ManagedEa | null } = {
+      source: "listed",
+    },
+  ) {
     const sessionEmail = normalizeEmail(email);
     if (!sessionEmail) {
       setError("Enter your email on the cover first.");
       return;
     }
-    // Listing redacts codes (LE-••••-…). ACTIVATE EA sends key id; the
-    // server resolves the full code only when holder email matches.
     const code = key.code?.trim() ?? "";
-    const redacted = !code || code.includes("•");
-    if (redacted && !key.id) {
-      setError("Could not activate — missing license id. Paste the full key.");
+    // Listed keys are always redacted (LE-••••-…). Prefer keyId whenever
+    // the row has an id — never require pasting the full code for that path.
+    const looksMasked = isMaskedLicenseCode(code);
+    const useKeyId =
+      options.source === "listed" || looksMasked || (!code && Boolean(key.id));
+
+    if (useKeyId && !key.id) {
+      setError(
+        options.source === "listed"
+          ? "Could not activate this listed key. Try again or ask admin to reissue it."
+          : "Enter the full license key (not the masked preview).",
+      );
       return;
     }
+    if (!useKeyId && (!code || looksMasked)) {
+      setError("Enter the full license key (not the masked preview).");
+      return;
+    }
+
     const deviceId = getOrCreateDeviceId();
     const activated = await remoteActivateLicense({
       email: sessionEmail,
       deviceId,
-      ...(redacted ? { keyId: key.id } : { code }),
+      ...(useKeyId ? { keyId: key.id } : { code }),
     });
     if (!activated.ok || !activated.key) {
       if (activated.error === "DEVICE_MISMATCH") {
@@ -284,12 +303,15 @@ export function AccessCover() {
                 ? "That license’s EA is missing from admin Manage EAs."
                 : activated.error === "NOT_APPROVED"
                   ? "Your access request is not approved yet."
-                  : "Could not activate license on this device."),
+                  : activated.error === "INVALID_CODE"
+                    ? "Enter the full license key (not the masked preview)."
+                    : "Could not activate license on this device."),
       );
       return;
     }
     const ea =
       activated.ea ??
+      options.eaHint ??
       (await remoteFindEa(activated.key.eaId)) ??
       findEaById(activated.key.eaId) ??
       null;
@@ -316,6 +338,10 @@ export function AccessCover() {
       setError("Enter a license key.");
       return;
     }
+    if (isMaskedLicenseCode(typed)) {
+      setError("Enter the full license key (not the masked preview).");
+      return;
+    }
     const remote = await remoteKeyByCode(typed);
     const key = remote.key;
     if (!key) {
@@ -331,7 +357,7 @@ export function AccessCover() {
       setError("That key belongs to a different email.");
       return;
     }
-    await activateKey(key, remote.ea);
+    await activateKey(key, { source: "paste", eaHint: remote.ea });
   }
 
   if (!hydrated) {
@@ -404,7 +430,9 @@ export function AccessCover() {
             error={error}
             onLicenseChange={setLicenseInput}
             onSubmit={onLicenseSubmit}
-            onActivateMatched={activateKey}
+            onActivateMatched={(key) =>
+              void activateKey(key, { source: "listed" })
+            }
           />
         ) : null}
       </main>
@@ -563,6 +591,14 @@ function WaitingStep({
   );
 }
 
+/** True for redacted listing previews (LE-••••-••••-6J6Z) or incomplete paste. */
+function isMaskedLicenseCode(code: string) {
+  const value = code.trim();
+  if (!value) return true;
+  // Bullet / mask glyphs mean the listing preview, not a usable code.
+  return /[•●·*]/.test(value);
+}
+
 function LicenseStep({
   email,
   licenseInput,
@@ -580,6 +616,16 @@ function LicenseStep({
   onSubmit: (event: FormEvent) => void;
   onActivateMatched: (key: LicenseKey) => void;
 }) {
+  // Paste-only warning: never show for listed-key activation failures that
+  // mention re-paste / full code when a matched key is present.
+  const listedActive = matchedKeys.length > 0;
+  const showError =
+    error &&
+    !(
+      listedActive &&
+      /paste the full license key/i.test(error)
+    );
+
   return (
     <div className="flex flex-1 flex-col pt-4">
       <p className="text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
@@ -624,7 +670,7 @@ function LicenseStep({
         </p>
       )}
 
-      {error ? (
+      {showError ? (
         <p className="mt-4 text-sm text-signal">{error}</p>
       ) : null}
 

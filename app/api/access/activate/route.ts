@@ -48,17 +48,22 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
-    // Reject redacted / placeholder paste attempts.
-    if (code && code.includes("•")) {
+    // Reject redacted / placeholder paste attempts (any mask glyph).
+    if (code && /[•●·*]/.test(code)) {
       return NextResponse.json(
-        { ok: false, error: "INVALID_CODE" },
+        {
+          ok: false,
+          error: "INVALID_CODE",
+          message: "Enter the full license key (not the masked preview).",
+        },
         { status: 400 },
       );
     }
 
-    const key = code
-      ? await findActiveKeyByCodeDb(code)
-      : await findActiveKeyByIdDb(keyId);
+    // Prefer keyId when both are sent — listed ACTIVATE EA path.
+    const key = keyId
+      ? await findActiveKeyByIdDb(keyId)
+      : await findActiveKeyByCodeDb(code);
     if (!key) {
       return NextResponse.json(
         { ok: false, error: "NO_MATCHING_KEY" },
