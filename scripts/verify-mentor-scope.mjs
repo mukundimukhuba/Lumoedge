@@ -4,14 +4,41 @@
  */
 import { createHmac } from "crypto";
 
+function easForActor(eas, actor, mode = "all") {
+  if (actor.role === "mentor") {
+    if (!actor.mentorId) return [];
+    return eas.filter((ea) => ea.mentorId === actor.mentorId);
+  }
+  if (mode === "own") {
+    return eas.filter((ea) => ea.mentorId == null);
+  }
+  return eas;
+}
+
+function licenseKeysForActor(keys, eas, actor, mode = "all") {
+  const visibleEas = easForActor(eas, actor, mode);
+  const eaIds = new Set(visibleEas.map((ea) => ea.id));
+  if (actor.role === "mentor") {
+    if (!actor.mentorId) return [];
+    return keys.filter(
+      (key) =>
+        key.mentorId === actor.mentorId ||
+        (key.mentorId == null && eaIds.has(key.eaId)),
+    );
+  }
+  if (mode === "own") {
+    return keys.filter((key) => key.mentorId == null && eaIds.has(key.eaId));
+  }
+  return keys;
+}
+
+function mentorIdForNewLicenseKey({ actor, ea }) {
+  if (actor.role === "mentor") return actor.mentorId;
+  return ea?.mentorId ?? null;
+}
+
 function scopeAdminStateForMentor(state, mentorId) {
-  const eas = state.eas.filter((ea) => ea.mentorId === mentorId);
-  const eaIds = new Set(eas.map((ea) => ea.id));
-  const licenseKeys = state.licenseKeys.filter(
-    (key) =>
-      key.mentorId === mentorId ||
-      (key.mentorId == null && eaIds.has(key.eaId)),
-  );
+  const actor = { role: "mentor", mentorId };
   return {
     mentors: [],
     subscribers: [],
@@ -19,8 +46,13 @@ function scopeAdminStateForMentor(state, mentorId) {
     tradePushes: [],
     calendarEvents: [],
     settings: { selfHostUrl: "", selfHostNotes: "", consoleNotice: "" },
-    eas,
-    licenseKeys,
+    eas: easForActor(state.eas, actor, "own"),
+    licenseKeys: licenseKeysForActor(
+      state.licenseKeys,
+      state.eas,
+      actor,
+      "own",
+    ),
   };
 }
 
@@ -124,6 +156,36 @@ try {
 }
 if (!blocked) throw new Error("steal ea should be forbidden");
 
+// Mentor Choose EA must never include other mentors (BULLFORCE / TRILLIONS-style).
+const mentorChoose = easForActor(full.eas, { role: "mentor", mentorId: "m1" }, "own");
+if (
+  mentorChoose.length !== 1 ||
+  mentorChoose[0].id !== "ea_a" ||
+  mentorChoose.some((ea) => ea.mentorId !== "m1")
+) {
+  throw new Error("mentor choose-ea isolation failed");
+}
+
+// Superadmin all vs own
+const adminAll = easForActor(full.eas, { role: "superadmin", mentorId: null }, "all");
+const adminOwn = easForActor(full.eas, { role: "superadmin", mentorId: null }, "own");
+if (adminAll.length !== 3) throw new Error("superadmin all eas failed");
+if (adminOwn.length !== 1 || adminOwn[0].id !== "ea_seed") {
+  throw new Error("superadmin own eas failed");
+}
+
+// New keys inherit EA owner when superadmin creates under a mentor EA
+const stamped = mentorIdForNewLicenseKey({
+  actor: { role: "superadmin", mentorId: null },
+  ea: { mentorId: "m2" },
+});
+if (stamped !== "m2") throw new Error("superadmin key should inherit ea mentorId");
+const mentorStamped = mentorIdForNewLicenseKey({
+  actor: { role: "mentor", mentorId: "m1" },
+  ea: { mentorId: "m2" },
+});
+if (mentorStamped !== "m1") throw new Error("mentor key must force session mentorId");
+
 // Token role payload shape
 const secret = "x".repeat(16);
 const payload = Buffer.from(
@@ -148,6 +210,9 @@ console.log(
         "mentor_merge_keeps_others",
         "mentor_merge_forces_owner",
         "mentor_cannot_steal_ea",
+        "mentor_choose_ea_isolation",
+        "superadmin_all_vs_own",
+        "license_key_mentor_stamp",
         "session_token_shape",
       ],
     },

@@ -24,10 +24,17 @@ export async function GET(request: Request) {
   const auth = resolveAdminActor(request);
   if (!auth.ok) return auth.response;
   try {
+    // Fail closed: mentors without mentorId must never receive the full catalog.
+    if (auth.actor.role === "mentor" && !auth.actor.mentorId) {
+      return NextResponse.json(
+        { ok: false, error: "UNAUTHORIZED" },
+        { status: 401 },
+      );
+    }
     const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
     const state =
-      auth.actor.role === "mentor" && auth.actor.mentorId
-        ? scopeAdminStateForMentor(full, auth.actor.mentorId)
+      auth.actor.role === "mentor"
+        ? scopeAdminStateForMentor(full, auth.actor.mentorId as string)
         : full;
     return NextResponse.json({
       ok: true,
@@ -80,19 +87,20 @@ export async function PUT(request: Request) {
       });
     }
 
-    if (!auth.actor.mentorId) {
+    if (auth.actor.role !== "mentor" || !auth.actor.mentorId) {
       return NextResponse.json(
         { ok: false, error: "UNAUTHORIZED" },
         { status: 401 },
       );
     }
 
+    const mentorId = auth.actor.mentorId;
     const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
     let merged: AdminState;
     try {
       merged = mergeMentorScopedState({
         full,
-        mentorId: auth.actor.mentorId,
+        mentorId,
         incoming: body.state,
       });
     } catch (error) {
@@ -111,7 +119,7 @@ export async function PUT(request: Request) {
       15_000,
       "Admin save",
     );
-    const state = scopeAdminStateForMentor(saved, auth.actor.mentorId);
+    const state = scopeAdminStateForMentor(saved, mentorId);
     return NextResponse.json({
       ok: true,
       backend: "supabase",

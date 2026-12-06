@@ -16,7 +16,13 @@ import {
   saveAdminProfile,
   saveAdminSecret,
 } from "@/lib/admin-session";
-import type { AdminActor } from "@/lib/admin-scope";
+import {
+  easForActor,
+  licenseKeysForActor,
+  mentorIdForNewLicenseKey,
+  type AdminActor,
+  type EaVisibilityMode,
+} from "@/lib/admin-scope";
 import {
   EA_SYMBOL_OPTIONS,
   newCalendarEvent,
@@ -800,15 +806,20 @@ function TopMentorsPanel({ state }: { state: AdminState }) {
 
 function ManageEasPanel({
   state,
-  mentorId,
+  actor,
   onSave,
   busy,
 }: {
   state: AdminState;
-  mentorId: string | null;
+  actor: AdminActor;
   onSave: (ea: ManagedEa, mode: "create" | "update") => Promise<boolean>;
   busy?: boolean;
 }) {
+  const mentorId = actor.role === "mentor" ? actor.mentorId : null;
+  const [visibility, setVisibility] = useState<EaVisibilityMode>("all");
+  const eaVisibility: EaVisibilityMode =
+    actor.role === "mentor" ? "own" : visibility;
+  const visibleEas = easForActor(state.eas, actor, eaVisibility);
   const [editingId, setEditingId] = useState<string | "new" | null>(null);
   const [name, setName] = useState("");
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
@@ -886,7 +897,7 @@ function ManageEasPanel({
       });
       mode = "create";
     } else if (editingId) {
-      const existing = state.eas.find((ea) => ea.id === editingId);
+      const existing = visibleEas.find((ea) => ea.id === editingId);
       if (!existing) {
         setSaving(false);
         return;
@@ -923,8 +934,9 @@ function ManageEasPanel({
             Manage EAs
           </h1>
           <p className="mt-2 text-sm text-fog">
-            Create robots — name, image, symbols. Saved permanently in
-            Supabase and stay synced with license keys.
+            {actor.role === "mentor"
+              ? "Your robots only — name, image, symbols. Other mentors stay hidden."
+              : "Create robots — name, image, symbols. Saved permanently in Supabase and stay synced with license keys."}
           </p>
         </div>
         <button
@@ -936,6 +948,33 @@ function ManageEasPanel({
           Create robot
         </button>
       </div>
+
+      {actor.role === "superadmin" ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setVisibility("all")}
+            className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+              visibility === "all"
+                ? "border-signal/50 text-ivory"
+                : "border-line text-fog"
+            }`}
+          >
+            All EAs
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisibility("own")}
+            className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+              visibility === "own"
+                ? "border-signal/50 text-ivory"
+                : "border-line text-fog"
+            }`}
+          >
+            Own EAs
+          </button>
+        </div>
+      ) : null}
 
       {editingId ? (
         <form
@@ -1021,10 +1060,14 @@ function ManageEasPanel({
       ) : null}
 
       <ul className="mt-6 divide-y divide-line border-y border-line">
-        {state.eas.length === 0 ? (
-          <li className="py-6 text-sm text-fog">No EAs yet — create a robot.</li>
+        {visibleEas.length === 0 ? (
+          <li className="py-6 text-sm text-fog">
+            {actor.role === "mentor"
+              ? "No EAs of yours yet — create a robot."
+              : "No EAs in this view."}
+          </li>
         ) : null}
-        {state.eas.map((ea) => {
+        {visibleEas.map((ea) => {
           const keyCount = state.licenseKeys.filter(
             (key) => key.eaId === ea.id && key.status === "active",
           ).length;
@@ -1072,23 +1115,37 @@ function ManageEasPanel({
 
 function LicenseKeysPanel({
   state,
+  actor,
   onGenerate,
   onRevoke,
 }: {
   state: AdminState;
+  actor: AdminActor;
   onGenerate: (input: {
     eaId: string;
     holderName: string;
     holderEmail: string;
+    mentorId: string | null;
   }) => void;
   onRevoke: (id: string) => void;
 }) {
-  const [eaId, setEaId] = useState(state.eas[0]?.id ?? "");
+  const isMentor = actor.role === "mentor";
+  const [visibility, setVisibility] = useState<EaVisibilityMode>("all");
+  const mode: EaVisibilityMode = isMentor ? "own" : visibility;
+  const visibleEas = easForActor(state.eas, actor, mode);
+  const visibleKeys = licenseKeysForActor(
+    state.licenseKeys,
+    state.eas,
+    actor,
+    mode,
+  );
+  const [eaId, setEaId] = useState(visibleEas[0]?.id ?? "");
   const [holderName, setHolderName] = useState("");
   const [holderEmail, setHolderEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const selectedEaId =
-    state.eas.some((ea) => ea.id === eaId) ? eaId : (state.eas[0]?.id ?? "");
+  const selectedEaId = visibleEas.some((ea) => ea.id === eaId)
+    ? eaId
+    : (visibleEas[0]?.id ?? "");
 
   function createKey() {
     if (!selectedEaId) {
@@ -1099,10 +1156,12 @@ function LicenseKeysPanel({
       setError("Name and email are required.");
       return;
     }
+    const ea = visibleEas.find((item) => item.id === selectedEaId);
     onGenerate({
       eaId: selectedEaId,
       holderName: holderName.trim(),
       holderEmail: holderEmail.trim(),
+      mentorId: mentorIdForNewLicenseKey({ actor, ea }),
     });
     setHolderName("");
     setHolderEmail("");
@@ -1115,8 +1174,37 @@ function LicenseKeysPanel({
         License keys
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Create a key for a client under an EA — EA name/image stay synced.
+        {isMentor
+          ? "Create a key under your EA only — other mentors’ EAs stay hidden."
+          : "Create a key for a client under an EA — EA name/image stay synced."}
       </p>
+
+      {!isMentor ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setVisibility("all")}
+            className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+              visibility === "all"
+                ? "border-signal/50 text-ivory"
+                : "border-line text-fog"
+            }`}
+          >
+            All EAs
+          </button>
+          <button
+            type="button"
+            onClick={() => setVisibility("own")}
+            className={`rounded-full border px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] uppercase ${
+              visibility === "own"
+                ? "border-signal/50 text-ivory"
+                : "border-line text-fog"
+            }`}
+          >
+            Own EAs
+          </button>
+        </div>
+      ) : null}
 
       <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
         <label className="block">
@@ -1151,11 +1239,17 @@ function LicenseKeysPanel({
             onChange={(event) => setEaId(event.target.value)}
             className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm text-ivory outline-none"
           >
-            {state.eas.map((ea) => (
-              <option key={ea.id} value={ea.id}>
-                {ea.name}
+            {visibleEas.length === 0 ? (
+              <option value="">
+                {isMentor ? "No EAs of yours yet" : "No EAs in this view"}
               </option>
-            ))}
+            ) : (
+              visibleEas.map((ea) => (
+                <option key={ea.id} value={ea.id}>
+                  {ea.name}
+                </option>
+              ))
+            )}
           </select>
         </label>
         {error ? <p className="text-xs text-signal">{error}</p> : null}
@@ -1170,48 +1264,52 @@ function LicenseKeysPanel({
       </div>
 
       <ul className="mt-6 divide-y divide-line border-y border-line">
-        {state.licenseKeys.map((key) => {
-          const ea = state.eas.find((item) => item.id === key.eaId);
-          return (
-            <li
-              key={key.id}
-              className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                {ea?.imageDataUrl ? (
-                  <div className="relative h-10 w-10 overflow-hidden rounded-full bg-ink">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={ea.imageDataUrl}
-                      alt=""
-                      className="absolute inset-0 h-full w-full object-cover"
-                    />
+        {visibleKeys.length === 0 ? (
+          <li className="py-5 text-sm text-fog">No license keys in this view.</li>
+        ) : (
+          visibleKeys.map((key) => {
+            const ea = state.eas.find((item) => item.id === key.eaId);
+            return (
+              <li
+                key={key.id}
+                className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  {ea?.imageDataUrl ? (
+                    <div className="relative h-10 w-10 overflow-hidden rounded-full bg-ink">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={ea.imageDataUrl}
+                        alt=""
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-[0.6rem] text-fog">
+                      EA
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-mono text-sm text-ivory">{key.code}</p>
+                    <p className="mt-1 text-xs text-fog">
+                      {ea?.name ?? "Missing EA"} · {key.holderName} ·{" "}
+                      {key.holderEmail} · {key.status}
+                    </p>
                   </div>
-                ) : (
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-[0.6rem] text-fog">
-                    EA
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <p className="font-mono text-sm text-ivory">{key.code}</p>
-                  <p className="mt-1 text-xs text-fog">
-                    {ea?.name ?? "Missing EA"} · {key.holderName} ·{" "}
-                    {key.holderEmail} · {key.status}
-                  </p>
                 </div>
-              </div>
-              {key.status === "active" ? (
-                <button
-                  type="button"
-                  onClick={() => onRevoke(key.id)}
-                  className="rounded-full border border-line px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-mist uppercase"
-                >
-                  Revoke
-                </button>
-              ) : null}
-            </li>
-          );
-        })}
+                {key.status === "active" ? (
+                  <button
+                    type="button"
+                    onClick={() => onRevoke(key.id)}
+                    className="rounded-full border border-line px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-mist uppercase"
+                  >
+                    Revoke
+                  </button>
+                ) : null}
+              </li>
+            );
+          })
+        )}
       </ul>
     </div>
   );
@@ -2267,10 +2365,10 @@ export function AdminDashboard() {
           {nav === "top-mentors" && role === "superadmin" ? (
             <TopMentorsPanel state={state} />
           ) : null}
-          {nav === "manage-eas" ? (
+          {nav === "manage-eas" && session ? (
             <ManageEasPanel
               state={state}
-              mentorId={session?.mentorId ?? null}
+              actor={session}
               onSave={async (ea, mode) => {
                 setSaveError(null);
                 const result = await remoteUpsertEa(ea);
@@ -2293,15 +2391,13 @@ export function AdminDashboard() {
               }}
             />
           ) : null}
-          {nav === "license-keys" ? (
+          {nav === "license-keys" && session ? (
             <LicenseKeysPanel
               state={state}
+              actor={session}
               onGenerate={(input) => {
                 // Create outside setState — StrictMode can run updaters twice.
-                const key = newLicenseKey({
-                  ...input,
-                  mentorId: session?.mentorId ?? null,
-                });
+                const key = newLicenseKey(input);
                 update((current) => ({
                   ...current,
                   licenseKeys: [key, ...current.licenseKeys],
