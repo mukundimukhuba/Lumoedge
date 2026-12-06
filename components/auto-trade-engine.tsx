@@ -73,11 +73,14 @@ function johannesburgDayKey(date = new Date()) {
   }).format(date);
 }
 
-function loadEngineHistory(): AutoEngineHistoryRow[] {
+export function engineHistoryStorageKey(date = new Date()) {
+  return `lumoedge.auto.history.${johannesburgDayKey(date)}`;
+}
+
+export function loadEngineHistory(): AutoEngineHistoryRow[] {
   if (typeof window === "undefined") return [];
   try {
-    const key = `lumoedge.auto.history.${johannesburgDayKey()}`;
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(engineHistoryStorageKey());
     if (!raw) return [];
     const parsed = JSON.parse(raw) as AutoEngineHistoryRow[];
     return Array.isArray(parsed) ? parsed : [];
@@ -86,13 +89,50 @@ function loadEngineHistory(): AutoEngineHistoryRow[] {
   }
 }
 
-function persistEngineHistory(rows: AutoEngineHistoryRow[]) {
+export function persistEngineHistory(rows: AutoEngineHistoryRow[]) {
   try {
-    const key = `lumoedge.auto.history.${johannesburgDayKey()}`;
-    window.localStorage.setItem(key, JSON.stringify(rows.slice(0, 40)));
+    window.localStorage.setItem(
+      engineHistoryStorageKey(),
+      JSON.stringify(rows.slice(0, 40)),
+    );
   } catch {
     // ignore
   }
+}
+
+/** Merge MT5 OrderHistory rows into today’s Auto Trade Engine history. */
+export function mergeMt5HistoryIntoEngine(
+  rows: Array<{
+    ticket: string;
+    symbol: string;
+    direction: "buy" | "sell";
+    lots: number;
+    openTime?: string | null;
+    closeTime?: string | null;
+    detail: string;
+  }>,
+): AutoEngineHistoryRow[] {
+  const existing = loadEngineHistory();
+  const byId = new Map(existing.map((row) => [row.id, row]));
+  for (const row of rows) {
+    const id = `mt5_${row.ticket}`;
+    if (byId.has(id)) continue;
+    byId.set(id, {
+      id,
+      at: row.closeTime || row.openTime || new Date().toISOString(),
+      symbol: row.symbol,
+      direction: row.direction,
+      lotsize: String(row.lots || 0),
+      trades: 1,
+      opened: 1,
+      detail: row.detail,
+    });
+  }
+  const next = Array.from(byId.values())
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .slice(0, 40);
+  persistEngineHistory(next);
+  return next;
 }
 
 async function postAutoScan(

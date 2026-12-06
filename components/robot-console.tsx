@@ -55,7 +55,15 @@ import {
   type TradeLevels,
 } from "@/lib/mt5-levels";
 import { getOrCreateDeviceId, invalidateLocalDeviceId } from "@/lib/device-id";
-import { AutoTradeEngineOverlay } from "@/components/auto-trade-engine";
+import {
+  AutoTradeEngineOverlay,
+  mergeMt5HistoryIntoEngine,
+} from "@/components/auto-trade-engine";
+import {
+  formatPositionLine,
+  type Mt5HistoryTrade,
+  type Mt5LivePosition,
+} from "@/lib/mt5-trades";
 import {
   remoteClaimDevice,
   remoteDismissTrade,
@@ -69,6 +77,60 @@ import {
   remoteRecordBroker,
   remoteRemoveBroker,
 } from "@/lib/remote-admin";
+
+type PositionsApiOk = {
+  ok: true;
+  openCount: number;
+  openProfit: number;
+  positions: Mt5LivePosition[];
+  history: Mt5HistoryTrade[];
+  source?: string;
+  historySource?: string;
+  error?: string;
+  code?: string;
+};
+
+type PositionsApiErr = {
+  ok: false;
+  error?: string;
+  code?: string;
+};
+
+async function fetchMt5Positions(): Promise<PositionsApiOk | PositionsApiErr> {
+  const broker = loadActiveBrokerLink();
+  if (!broker?.token) {
+    return {
+      ok: false,
+      error: "No ConnectEx token. Connect broker under metatrader.",
+      code: "RECONNECT",
+    };
+  }
+  const params = new URLSearchParams({ id: broker.token });
+  if (broker.apiBase) params.set("apiBase", broker.apiBase);
+  try {
+    const response = await fetch(`/api/brokers/positions?${params}`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    const payload = (await response.json()) as PositionsApiOk | PositionsApiErr;
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error:
+          ("error" in payload && payload.error) ||
+          "Failed to sync MT5 positions.",
+        code: ("code" in payload && payload.code) || undefined,
+      };
+    }
+    return payload;
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Positions sync failed.",
+    };
+  }
+}
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
 type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
@@ -2711,6 +2773,160 @@ function EaControlBubble({
   );
 }
 
+function TradesSyncPanel({
+  openCount,
+  openProfit,
+  positions,
+  history,
+  syncing,
+  error,
+  onClose,
+  onRefresh,
+}: {
+  openCount: number;
+  openProfit: number;
+  positions: Mt5LivePosition[];
+  history: Mt5HistoryTrade[];
+  syncing: boolean;
+  error: string | null;
+  onClose: () => void;
+  onRefresh: () => void;
+}) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
+
+  const profitLabel =
+    openProfit >= 0 ? `+${openProfit.toFixed(2)}` : openProfit.toFixed(2);
+
+  return (
+    <div
+      className="fixed inset-0 z-[55] flex items-end justify-center bg-black/75 px-4 py-6 backdrop-blur-sm sm:items-center"
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="trades-sync-heading"
+        onClick={(event) => event.stopPropagation()}
+        className="relative max-h-[min(92dvh,40rem)] w-full max-w-md overflow-y-auto border border-line bg-[#0b1017] px-5 pt-7 pb-5 shadow-[0_24px_70px_rgba(0,0,0,0.55)]"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close trades"
+          className="absolute top-3 right-3 flex h-8 w-8 items-center justify-center text-fog transition-colors hover:text-ivory"
+        >
+          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" aria-hidden>
+            <path
+              d="M6 6l12 12M18 6 6 18"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+
+        <p className="text-[0.62rem] font-semibold tracking-[0.2em] text-mist uppercase">
+          MT5 sync
+        </p>
+        <h2
+          id="trades-sync-heading"
+          className="mt-1 font-display text-xl font-semibold tracking-[0.08em] text-ivory uppercase"
+        >
+          Trades running
+        </h2>
+        <p className="mt-2 font-mono text-[0.72rem] text-mist">
+          {syncing
+            ? "Syncing OpenedOrders…"
+            : `${openCount} open · floating ${profitLabel}`}
+        </p>
+        {error ? (
+          <p className="mt-3 text-xs text-signal" role="status">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="mt-5">
+          <p className="text-[0.62rem] font-semibold tracking-[0.16em] text-fog uppercase">
+            Open positions
+          </p>
+          {positions.length === 0 && !syncing ? (
+            <p className="mt-2 text-xs text-fog">No open MT5 positions.</p>
+          ) : (
+            <ul className="mt-2 max-h-44 space-y-2 overflow-y-auto">
+              {positions.map((row) => (
+                <li
+                  key={row.ticket}
+                  className="border-b border-line/60 pb-2 text-[0.68rem] text-mist last:border-0"
+                >
+                  <span className="font-semibold text-ivory">
+                    {formatPositionLine(row)}
+                  </span>
+                  <p className="mt-0.5 font-mono text-[0.62rem] text-fog">
+                    #{row.ticket}
+                    {row.openPrice ? ` · open ${row.openPrice}` : ""}
+                    {row.stopLoss ? ` · SL ${row.stopLoss}` : ""}
+                    {row.takeProfit ? ` · TP ${row.takeProfit}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mt-5 border-t border-line pt-4">
+          <p className="text-[0.62rem] font-semibold tracking-[0.16em] text-fog uppercase">
+            History today
+          </p>
+          {history.length === 0 ? (
+            <p className="mt-2 text-xs text-fog">No closed trades yet today.</p>
+          ) : (
+            <ul className="mt-2 max-h-36 space-y-2 overflow-y-auto">
+              {history.slice(0, 12).map((row) => (
+                <li
+                  key={row.ticket}
+                  className="border-b border-line/60 pb-2 text-[0.65rem] text-mist last:border-0"
+                >
+                  <span className="font-semibold text-ivory">{row.detail}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={syncing}
+            className="inline-flex items-center justify-center rounded-full border border-line px-4 py-3 text-xs font-semibold tracking-[0.14em] text-ivory uppercase transition-colors hover:border-signal/45 disabled:opacity-50"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="console-cta inline-flex items-center justify-center rounded-full px-4 py-3 text-xs font-semibold tracking-[0.14em] text-ivory uppercase"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EaControlMenu({
   tradesRunning,
   logLines,
@@ -2747,7 +2963,10 @@ function EaControlMenu({
     { id: "script", label: "Script", onClick: onScript },
     {
       id: "trades",
-      label: "trades running",
+      label:
+        tradesRunning > 0
+          ? `trades running (${tradesRunning})`
+          : "trades running",
       onClick: onTradesRunning,
     },
     { id: "stop", label: "Stop EA", onClick: onStopEa },
@@ -2860,6 +3079,12 @@ export function RobotConsole() {
   const [eaMenuOpen, setEaMenuOpen] = useState(false);
   const [autoEngineOpen, setAutoEngineOpen] = useState(false);
   const [tradesRunning, setTradesRunning] = useState(0);
+  const [openProfit, setOpenProfit] = useState(0);
+  const [livePositions, setLivePositions] = useState<Mt5LivePosition[]>([]);
+  const [tradeHistory, setTradeHistory] = useState<Mt5HistoryTrade[]>([]);
+  const [tradesPanelOpen, setTradesPanelOpen] = useState(false);
+  const [tradesSyncing, setTradesSyncing] = useState(false);
+  const [tradesSyncError, setTradesSyncError] = useState<string | null>(null);
   const [eaLog, setEaLog] = useState<string[]>([
     "EA idle — press START on Home.",
   ]);
@@ -3023,17 +3248,84 @@ export function RobotConsole() {
     window.setTimeout(() => setPressed(null), 220);
   }
 
+  async function syncLiveTrades(options?: { openPanel?: boolean }) {
+    setTradesSyncing(true);
+    if (options?.openPanel) setTradesSyncError(null);
+    const result = await fetchMt5Positions();
+    setTradesSyncing(false);
+    if (!result.ok) {
+      setTradesSyncError(result.error || "MT5 sync failed.");
+      if (options?.openPanel) {
+        setTradesPanelOpen(true);
+        setEaLog([
+          "MT5 positions sync failed.",
+          result.error || "Reconnect under metatrader.",
+        ]);
+      }
+      return result;
+    }
+
+    setTradesRunning(result.openCount);
+    setOpenProfit(result.openProfit);
+    setLivePositions(result.positions);
+    setTradeHistory(result.history);
+    setTradesSyncError(null);
+    mergeMt5HistoryIntoEngine(result.history);
+
+    const lines = [
+      `Trades running: ${result.openCount} (MT5 OpenedOrders).`,
+      result.openCount > 0
+        ? `Floating P/L ${result.openProfit >= 0 ? "+" : ""}${result.openProfit.toFixed(2)}.`
+        : "No open positions on this account.",
+      result.history.length > 0
+        ? `History today: ${result.history.length} closed.`
+        : "History today empty — OrderHistory synced.",
+    ];
+    if (result.positions[0]) {
+      lines.splice(1, 0, formatPositionLine(result.positions[0]));
+    }
+    setEaLog(lines);
+
+    if (options?.openPanel) {
+      setTradesPanelOpen(true);
+      setStatus(
+        result.openCount > 0
+          ? `${result.openCount} live MT5 position${result.openCount === 1 ? "" : "s"}.`
+          : "No open MT5 positions.",
+      );
+    }
+    return result;
+  }
+
+  useEffect(() => {
+    if (!eaRunning) return;
+    let cancelled = false;
+    async function tick() {
+      if (cancelled) return;
+      await syncLiveTrades();
+    }
+    void tick();
+    const timer = window.setInterval(() => {
+      void tick();
+    }, 8_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- poll while EA bubble is armed
+  }, [eaRunning, trackedBroker?.token, trackedBroker?.apiBase]);
+
   function startEa() {
     setPressed("start");
     window.setTimeout(() => setPressed(null), 220);
     setEaRunning(true);
     setEaMenuOpen(false);
-    setTradesRunning(0);
     setEaLog([
       "Auto Trade Engine armed.",
-      "Scanning Quotes when ConnectEx is live.",
-      "Tap the bubble for Script / Stop EA.",
+      "Syncing live MT5 OpenedOrders…",
+      "Tap the bubble for Script / trades running / Stop EA.",
     ]);
+    void syncLiveTrades();
     const broker = loadActiveBrokerLink();
     if (!broker?.token) {
       setStatus("ConnectEx required — open metatrader and Connect.");
@@ -3054,8 +3346,13 @@ export function RobotConsole() {
     setEaRunning(false);
     setEaMenuOpen(false);
     setAutoEngineOpen(false);
-    setTradesRunning(0);
-    setEaLog(["EA stopped."]);
+    setTradesPanelOpen(false);
+    setEaLog([
+      "EA stopped.",
+      tradesRunning > 0
+        ? `MT5 still shows ${tradesRunning} open — reconnect START to resync.`
+        : "No open MT5 positions at stop.",
+    ]);
     setStatus("EA stopped.");
   }
 
@@ -3315,18 +3612,24 @@ export function RobotConsole() {
             setAutoEngineOpen(true);
           }}
           onTradesRunning={() => {
-            setEaLog([
-              `Trades running: ${tradesRunning}.`,
-              "History updates after OrderSend fills.",
-              "Stop EA cancels the next engine pass.",
-            ]);
-            setStatus(
-              tradesRunning > 0
-                ? `${tradesRunning} trades opened this session.`
-                : "No opens yet — run Script / START.",
-            );
+            setEaMenuOpen(false);
+            void syncLiveTrades({ openPanel: true });
           }}
           onStopEa={stopEa}
+        />
+      ) : null}
+      {tradesPanelOpen ? (
+        <TradesSyncPanel
+          openCount={tradesRunning}
+          openProfit={openProfit}
+          positions={livePositions}
+          history={tradeHistory}
+          syncing={tradesSyncing}
+          error={tradesSyncError}
+          onClose={() => setTradesPanelOpen(false)}
+          onRefresh={() => {
+            void syncLiveTrades({ openPanel: true });
+          }}
         />
       ) : null}
       {autoEngineOpen ? (
@@ -3335,12 +3638,11 @@ export function RobotConsole() {
           eaName={activeEa?.name ?? null}
           onClose={() => setAutoEngineOpen(false)}
           onOpened={(count) => {
-            setTradesRunning(count);
             setEaLog([
-              `Auto Trade opened ${count}.`,
-              "Check history in the engine panel.",
-              "Tap bubble for Stop EA.",
+              `Auto Trade opened ${count} — resyncing MT5…`,
+              "Tap bubble → trades running for live tickets.",
             ]);
+            void syncLiveTrades();
           }}
           onStatus={setStatus}
         />
