@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Figtree, Syne } from "next/font/google";
 import "./globals.css";
 
@@ -14,16 +14,67 @@ const syne = Syne({
   display: "swap",
 });
 
+const siteUrl =
+  process.env.NEXT_PUBLIC_SITE_URL ?? "https://lumoedge.com";
+
+const brandDescription =
+  "Lumoedge — a calm edge for modern trading workflows.";
+
+export const viewport: Viewport = {
+  themeColor: "#06080c",
+  colorScheme: "dark",
+};
+
 export const metadata: Metadata = {
-  title: {
-    default: "Lumoedge",
-    template: "%s · Lumoedge",
+  // No "%s · Lumoedge" template — iOS Add to Home Screen must show "Lumoedge" only.
+  title: "Lumoedge",
+  description: brandDescription,
+  applicationName: "Lumoedge",
+  metadataBase: new URL(siteUrl),
+  appleWebApp: {
+    capable: true,
+    title: "Lumoedge",
+    statusBarStyle: "black-translucent",
   },
-  description:
-    "Lumoedge — a calm edge for modern trading workflows. Join the waitlist.",
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL ?? "https://lumoedge.com",
-  ),
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+      {
+        url: "/apple-touch-icon-precomposed.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+  openGraph: {
+    type: "website",
+    url: siteUrl,
+    siteName: "Lumoedge",
+    title: "Lumoedge",
+    description: brandDescription,
+    images: [
+      {
+        url: "/icons/og-share.jpg",
+        width: 1200,
+        height: 630,
+        alt: "Lumoedge",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Lumoedge",
+    description: brandDescription,
+    images: ["/icons/og-share.jpg"],
+  },
+  other: {
+    "apple-mobile-web-app-capable": "yes",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

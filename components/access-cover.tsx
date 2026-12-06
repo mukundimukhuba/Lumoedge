@@ -114,8 +114,12 @@ export function AccessCover() {
             findEaById(session.eaId);
           if (cancelled) return;
           if (ea) {
-            // Already licensed — skip EA ACTIVATED interstitial, open console.
-            router.replace("/app");
+            // Already licensed — AppEntry swaps to console in-place (keep PWA standalone).
+            persistPartial({
+              eaId: ea.id,
+              eaSnapshot: ea,
+              activatedAt: session.activatedAt,
+            });
             return;
           }
         }
@@ -333,8 +337,8 @@ export function AccessCover() {
       eaSnapshot: ea,
       activatedAt: new Date().toISOString(),
     });
-    // Skip EA ACTIVATED / Open console interstitial — land on console with EA hero.
-    router.replace("/app");
+    // Stay on this URL — AppEntry swaps cover → console so iOS Home Screen
+    // keeps display-standalone (router.push/replace to /app opens Safari chrome).
   }
 
   async function onLicenseSubmit(event: FormEvent) {

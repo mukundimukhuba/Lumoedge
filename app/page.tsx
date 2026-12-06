@@ -1,13 +1,24 @@
 import type { Metadata } from "next";
-import { AccessCover } from "@/components/access-cover";
+import { AppEntry } from "@/components/app-entry";
 
 export const metadata: Metadata = {
-  title: "Get access",
+  title: "Lumoedge",
   description:
     "Enter your name and email to request Lumoedge access, wait for approval, then enter a license key.",
+  openGraph: {
+    title: "Lumoedge",
+    images: [{ url: "/icons/og-share.jpg", width: 1200, height: 630 }],
+  },
+  twitter: {
+    title: "Lumoedge",
+    images: ["/icons/og-share.jpg"],
+  },
+  appleWebApp: {
+    title: "Lumoedge",
+  },
 };
 
-/** App access cover — Name + Email only, then wait / license / console. */
+/** Access cover ↔ console shell — same URL so PWA standalone never breaks. */
 export default function HomePage() {
-  return <AccessCover />;
+  return <AppEntry />;
 }

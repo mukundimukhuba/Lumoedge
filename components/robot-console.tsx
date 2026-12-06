@@ -14,12 +14,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
-  ACCESS_STORAGE_KEY,
   clearAccessSession,
+  getActivatedEaServerSnapshot,
+  getActivatedEaSnapshot,
   loadAccessSession,
-  loadActivatedEa,
   normalizeEmail,
   saveAccessSession,
+  subscribeAccessStore,
 } from "@/lib/access-store";
 import {
   loadActiveBrokerLink,
@@ -52,30 +53,6 @@ import {
   remoteRecordBroker,
   remoteRemoveBroker,
 } from "@/lib/remote-admin";
-
-function subscribeAccessStore(onChange: () => void) {
-  function onStorage(event: StorageEvent) {
-    if (event.key === ACCESS_STORAGE_KEY || event.key === null) {
-      onChange();
-    }
-  }
-  window.addEventListener("storage", onStorage);
-  window.addEventListener("lumoedge-access-changed", onChange);
-  return () => {
-    window.removeEventListener("storage", onStorage);
-    window.removeEventListener("lumoedge-access-changed", onChange);
-  };
-}
-
-function getActivatedEaSnapshot(): string {
-  const ea = loadActivatedEa();
-  return ea ? JSON.stringify(ea) : "";
-}
-
-function getActivatedEaServerSnapshot(): string {
-  // Match pre-hydration client — ink shell only, never default Lumoedge hero
-  return "__pending__";
-}
 
 type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
 type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
@@ -2741,13 +2718,8 @@ export function RobotConsole() {
     };
   }, []);
 
-  // Console requires an activated EA — otherwise start over on the access cover.
-  // Also catches REMOVE if soft navigation ever leaves /app without a session.
-  useEffect(() => {
-    if (!sessionReady) return;
-    if (hostedEa) return;
-    router.replace("/sign-in");
-  }, [sessionReady, hostedEa, router]);
+  // Without an activated EA, AppEntry unmounts this console and shows the cover
+  // on the same URL — do not router-navigate (that opens Safari chrome in iOS PWA).
 
   // Sync mentor-uploaded EA image + name from Supabase so Open Console hero
   // matches the activated license (not a stale snapshot / build-default robot).
@@ -2787,7 +2759,6 @@ export function RobotConsole() {
       const email = normalizeEmail(session.email);
       if (!code || !email) {
         clearAccessSession();
-        if (!cancelled) router.replace("/sign-in");
         return;
       }
       const [remote, sub, mentor, device] = await Promise.all([
@@ -2817,13 +2788,12 @@ export function RobotConsole() {
         !eaOk
       ) {
         clearAccessSession();
-        router.replace("/sign-in");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [sessionReady, hostedEa, router]);
+  }, [sessionReady, hostedEa]);
 
   function flash(id: ActionId, message: string) {
     setPressed(id);
@@ -2859,9 +2829,7 @@ export function RobotConsole() {
     setPendingTrade(null);
     setStatus(null);
     clearAccessSession();
-    // Hard navigate: soft push/replace can leave /app on the empty Lumoedge shell.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- must leave /app after session clear
-    window.location.assign("/sign-in");
+    // AppEntry swaps back to the access cover on this same URL (PWA standalone-safe).
   }
 
   function onAction(id: Exclude<ActionId, "add">) {

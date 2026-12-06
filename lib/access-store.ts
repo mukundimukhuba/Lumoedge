@@ -102,3 +102,30 @@ export function loadActivatedEa(): ManagedEa | null {
   }
   return findEaById(session.eaId);
 }
+
+/** Subscribe to access session changes (same-tab event + cross-tab storage). */
+export function subscribeAccessStore(onChange: () => void) {
+  if (typeof window === "undefined") return () => {};
+  function onStorage(event: StorageEvent) {
+    if (event.key === ACCESS_STORAGE_KEY || event.key === null) {
+      onChange();
+    }
+  }
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("lumoedge-access-changed", onChange);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("lumoedge-access-changed", onChange);
+  };
+}
+
+/** Client snapshot for useSyncExternalStore — JSON EA or "" when none. */
+export function getActivatedEaSnapshot(): string {
+  const ea = loadActivatedEa();
+  return ea ? JSON.stringify(ea) : "";
+}
+
+/** SSR/hydration pending sentinel — never treat as logged-in console. */
+export function getActivatedEaServerSnapshot(): string {
+  return "__pending__";
+}
