@@ -39,6 +39,10 @@ import {
   type ScanDirection,
 } from "@/lib/chart-scan";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
+import {
+  takeProfitForIndex,
+  type TradeLevels,
+} from "@/lib/mt5-levels";
 import { getOrCreateDeviceId, invalidateLocalDeviceId } from "@/lib/device-id";
 import {
   remoteClaimDevice,
@@ -830,6 +834,13 @@ type ScanHistoryRow = {
   detail: string;
 };
 
+function formatLevel(value: number | null | undefined): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (value >= 100) return value.toFixed(2);
+  if (value >= 10) return value.toFixed(3);
+  return value.toFixed(5);
+}
+
 function johannesburgDayKey(date = new Date()) {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Africa/Johannesburg",
@@ -861,6 +872,8 @@ function ScanPanel({
   const [radarReady, setRadarReady] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [detection, setDetection] = useState<ScanDetection | null>(null);
+  const [levels, setLevels] = useState<TradeLevels | null>(null);
+  const [levelsLoading, setLevelsLoading] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
   const [executeNote, setExecuteNote] = useState<string | null>(null);
@@ -905,9 +918,62 @@ function ScanPanel({
     }
   }
 
+  async function loadTradeLevels(signal: ScanDetection): Promise<TradeLevels | null> {
+    const broker = loadActiveBrokerLink();
+    if (!broker?.token) {
+      setLevels(null);
+      return null;
+    }
+    setLevelsLoading(true);
+    try {
+      const response = await fetch("/api/brokers/plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        body: JSON.stringify({
+          token: broker.token,
+          apiBase: broker.apiBase || undefined,
+          symbol: signal.symbol,
+          direction: signal.direction,
+        }),
+      });
+      const payload = (await response.json()) as {
+        ok?: boolean;
+        levels?: TradeLevels;
+        error?: string;
+        code?: string;
+        symbol?: string;
+      };
+      if (!response.ok || !payload.ok || !payload.levels) {
+        setLevels(null);
+        if (payload.code === "RECONNECT") {
+          setFormError(
+            payload.error ||
+              "MT5 session invalid — reconnect under metatrader.",
+          );
+        }
+        return null;
+      }
+      setLevels(payload.levels);
+      if (payload.symbol && payload.symbol !== signal.symbol) {
+        setDetection({ ...signal, symbol: payload.symbol });
+      }
+      return payload.levels;
+    } catch {
+      setLevels(null);
+      return null;
+    } finally {
+      setLevelsLoading(false);
+    }
+  }
+
   async function runScan(file: File) {
     setScanning(true);
     setDetection(null);
+    setLevels(null);
     setExecuteNote(null);
     setFormError(null);
     autoFiredRef.current = null;
@@ -957,6 +1023,9 @@ function ScanPanel({
 
     setDetection(result);
     setScanning(false);
+    if (result) {
+      void loadTradeLevels(result);
+    }
     return result;
   }
 
@@ -987,8 +1056,36 @@ function ScanPanel({
     setExecuteNote(null);
     let opened = 0;
     let lastError: string | null = null;
+    let plan = levels;
     try {
+      if (!plan || plan.symbol !== signal.symbol || plan.direction !== signal.direction) {
+        plan = await loadTradeLevels(signal);
+      }
+      if (!plan) {
+        lastError =
+          "Could not build SL→entry→TP1/TP2/TP3 from daily PriceHistoryEx. Reconnect MT5 or check symbol.";
+        setFormError(lastError);
+        persistHistory([
+          {
+            id: `scan_${Date.now()}`,
+            at: new Date().toISOString(),
+            symbol: signal.symbol,
+            direction: signal.direction,
+            lotsize,
+            trades: tradesCount,
+            executed: false,
+            detail: `${lastError} · ${comment}`,
+          },
+          ...history,
+        ]);
+        return false;
+      }
+
       for (let i = 0; i < tradesCount; i += 1) {
+        // Cycle TP1/TP2/TP3 across fills; single trade uses TP3 (full 1:3).
+        const tpIndex = tradesCount === 1 ? 3 : (i % 3) + 1;
+        const takeprofit =
+          tradesCount === 1 ? plan.tp3 : takeProfitForIndex(plan, i);
         const response = await fetch("/api/brokers/order", {
           method: "POST",
           headers: {
@@ -998,10 +1095,14 @@ function ScanPanel({
           cache: "no-store",
           body: JSON.stringify({
             token: broker.token,
-            symbol: signal.symbol,
+            apiBase: broker.apiBase || undefined,
+            symbol: plan.symbol || signal.symbol,
             direction: signal.direction,
             volume: Number(lotsize),
             comment,
+            stoploss: plan.stopLoss,
+            takeprofit,
+            tpIndex,
           }),
         });
         const payload = (await response.json()) as {
@@ -1025,13 +1126,14 @@ function ScanPanel({
         }
         opened += 1;
       }
+      const levelNote = `SL ${formatLevel(plan.stopLoss)} · TP1 ${formatLevel(plan.tp1)} · TP2 ${formatLevel(plan.tp2)} · TP3 ${formatLevel(plan.tp3)}`;
       const detail =
         opened > 0
-          ? `OrderSend ${opened}/${tradesCount} · ${comment}`
+          ? `OrderSend ${opened}/${tradesCount} · ${levelNote} · ${comment}`
           : `${lastError || "OrderSend failed"} · ${comment}`;
       setExecuteNote(
         opened > 0
-          ? `Sent ${opened} ${signal.direction.toUpperCase()} ${signal.symbol} @ ${lotsize} lots · ${comment}`
+          ? `Sent ${opened} ${signal.direction.toUpperCase()} ${plan.symbol} @ ${lotsize} lots · ${levelNote} · ${comment}`
           : detail.replace(/\bfake-token-[^\s)]+/gi, "token").replace(/\bid\s*=\s*[^\s)]+/gi, "id=…"),
       );
       if (opened === 0 && lastError) {
@@ -1353,13 +1455,20 @@ function ScanPanel({
                 </span>
                 <input
                   value={detection.symbol}
-                  onChange={(event) =>
-                    setDetection({
+                  onChange={(event) => {
+                    const next = {
                       ...detection,
                       symbol: event.target.value.trim(),
-                      source: "manual",
-                    })
-                  }
+                      source: "manual" as const,
+                    };
+                    setDetection(next);
+                    setLevels(null);
+                  }}
+                  onBlur={() => {
+                    if (detection.symbol.trim()) {
+                      void loadTradeLevels(detection);
+                    }
+                  }}
                   className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 font-mono text-sm text-ivory outline-none focus:border-signal/45"
                   placeholder="XAUUSD.cent"
                 />
@@ -1370,13 +1479,15 @@ function ScanPanel({
                 </span>
                 <select
                   value={detection.direction}
-                  onChange={(event) =>
-                    setDetection({
+                  onChange={(event) => {
+                    const next = {
                       ...detection,
                       direction: event.target.value as ScanDirection,
-                      source: "manual",
-                    })
-                  }
+                      source: "manual" as const,
+                    };
+                    setDetection(next);
+                    void loadTradeLevels(next);
+                  }}
                   className="mt-2 w-full rounded-xl border border-line bg-ink px-3 py-3 text-sm font-semibold tracking-[0.12em] text-ivory uppercase outline-none focus:border-signal/45"
                 >
                   <option value="buy">Buy</option>
@@ -1384,10 +1495,52 @@ function ScanPanel({
                 </select>
               </label>
             </div>
+            <div className="mt-3 border border-line/80 bg-ink px-3 py-3">
+              <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                Daily levels · SL → entry → TP1/TP2/TP3 (1:3)
+              </p>
+              {levelsLoading ? (
+                <p className="mt-2 text-xs text-fog">Reading PriceHistoryEx…</p>
+              ) : levels ? (
+                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-xs text-ivory sm:grid-cols-3">
+                  <div>
+                    <dt className="text-fog">Entry</dt>
+                    <dd>{formatLevel(levels.entry)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-fog">SL</dt>
+                    <dd>{formatLevel(levels.stopLoss)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-fog">Risk</dt>
+                    <dd>{formatLevel(levels.risk)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-fog">TP1 · 1R</dt>
+                    <dd>{formatLevel(levels.tp1)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-fog">TP2 · 2R</dt>
+                    <dd>{formatLevel(levels.tp2)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-fog">TP3 · 3R</dt>
+                    <dd>{formatLevel(levels.tp3)}</dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="mt-2 text-xs text-fog">
+                  Connect MT5 under metatrader to compute daily SL/TPs.
+                </p>
+              )}
+            </div>
             <p className="mt-3 text-xs text-fog">
               {lotsize} lots · {tradesCount} trade
               {tradesCount === 1 ? "" : "s"} · comment{" "}
               {tradeCommentForEa(eaName)}
+              {tradesCount === 1
+                ? " · OrderSend uses TP3 (1:3)"
+                : " · fills cycle TP1→TP2→TP3"}
             </p>
             <button
               type="button"
@@ -1701,6 +1854,7 @@ function MetatraderPanel({
       const payload = (await response.json()) as {
         ok?: boolean;
         token?: string;
+        source?: string;
         error?: string;
         code?: string;
       };
@@ -1720,6 +1874,7 @@ function MetatraderPanel({
         domain: selectedBroker.domain,
         login,
         token: payload.token,
+        apiBase: payload.source || null,
       };
       setConnected(next);
       saveActiveBrokerLink(next);

@@ -123,16 +123,38 @@ export function normalizeSearchPayload(raw: unknown): Mt5CompanyResult[] {
     .filter((item): item is Mt5CompanyResult => item !== null);
 }
 
+/** Live MT5 REST bridge (Mukundi). Tokens are host-bound — never mix hosts. */
+export const MT5_API_PRIMARY_DEFAULT = "http://142.93.68.250";
+
+const DEAD_MT5_HOSTS = new Set([
+  "http://134.209.68.188",
+  "https://134.209.68.188",
+]);
+
+function normalizeMt5Base(raw: string): string {
+  return raw.trim().replace(/\/$/, "");
+}
+
 export function getMt5ApiBases(): string[] {
-  const primary = (
+  const configured = normalizeMt5Base(
     process.env.MT5_API_BASE ||
-    process.env.MT5_API_HOST ||
-    process.env.BROKER_API_URL ||
-    "http://134.209.68.188"
-  ).replace(/\/$/, "");
-  const fallback = (
-    process.env.MT5_API_FALLBACK ||
-    "https://mt5ex.mtapi.io"
-  ).replace(/\/$/, "");
+      process.env.MT5_API_HOST ||
+      process.env.BROKER_API_URL ||
+      MT5_API_PRIMARY_DEFAULT,
+  );
+  const primary = DEAD_MT5_HOSTS.has(configured)
+    ? MT5_API_PRIMARY_DEFAULT
+    : configured;
+  const fallback = normalizeMt5Base(
+    process.env.MT5_API_FALLBACK || "https://mt5ex.mtapi.io",
+  );
   return primary === fallback ? [primary] : [primary, fallback];
+}
+
+/** Prefer the ConnectEx source host — tokens only work on the host that minted them. */
+export function orderMt5Bases(preferred?: string | null): string[] {
+  const bases = getMt5ApiBases();
+  const pinned = preferred ? normalizeMt5Base(preferred) : "";
+  if (!pinned) return bases;
+  return [pinned, ...bases.filter((base) => base !== pinned)];
 }
