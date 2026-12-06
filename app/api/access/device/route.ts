@@ -88,8 +88,12 @@ export async function DELETE(request: Request) {
         { status: 400 },
       );
     }
-    const cleared = await clearDeviceBindingDb(email);
-    return NextResponse.json({ ok: true, cleared });
+    const result = await clearDeviceBindingDb(email);
+    return NextResponse.json({
+      ok: true,
+      cleared: result.cleared,
+      previous: result.previous,
+    });
   } catch (error) {
     return NextResponse.json(
       {

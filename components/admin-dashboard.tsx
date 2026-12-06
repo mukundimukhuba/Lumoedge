@@ -37,6 +37,7 @@ import {
   remoteDeleteSubscriber,
   remoteForgotPassword,
   remoteLoadAdminState,
+  remoteReactivateEmail,
   remoteSaveAdminState,
   remoteSignUp,
   remoteUpdateMentorStatus,
@@ -50,6 +51,7 @@ type NavId =
   | "dashboard"
   | "mentors"
   | "subscription"
+  | "reactivate-email"
   | "top-mentors"
   | "manage-eas"
   | "license-keys"
@@ -68,6 +70,11 @@ const NAV: NavItem[] = [
   { id: "dashboard", label: "Dashboard", roles: ["superadmin", "mentor"] },
   { id: "mentors", label: "Mentors", roles: ["superadmin"] },
   { id: "subscription", label: "Subscription", roles: ["superadmin"] },
+  {
+    id: "reactivate-email",
+    label: "Reactivate email",
+    roles: ["superadmin"],
+  },
   { id: "top-mentors", label: "Top mentors", roles: ["superadmin"] },
   { id: "manage-eas", label: "Manage EAs", roles: ["superadmin", "mentor"] },
   {
@@ -634,6 +641,96 @@ function SubscriptionPanel({
           })
         )}
       </ul>
+    </div>
+  );
+}
+
+function ReactivateEmailPanel({
+  busy,
+  onReactivate,
+}: {
+  busy: boolean;
+  onReactivate: (email: string) => Promise<{
+    ok: boolean;
+    cleared?: boolean;
+    message?: string;
+    error?: string;
+  }>;
+}) {
+  const [email, setEmail] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [noteKind, setNoteKind] = useState<"ok" | "err">("ok");
+
+  return (
+    <div>
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
+        Reactivate email
+      </h1>
+      <p className="mt-2 text-sm text-fog">
+        Paste a user email to clear the one-device lock (`le_device_bindings`) so
+        they can Activate EA on a new device. Does not change subscription or
+        license keys.
+      </p>
+      <form
+        className="mt-6 max-w-lg space-y-4 border border-line bg-ink-elevated px-4 py-5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = email.trim().toLowerCase();
+          if (!trimmed || !trimmed.includes("@")) {
+            setNoteKind("err");
+            setNote("Enter a valid email.");
+            return;
+          }
+          if (
+            !window.confirm(
+              `Clear device lock for ${trimmed}? They will be able to Activate EA on a new device.`,
+            )
+          ) {
+            return;
+          }
+          setNote(null);
+          void onReactivate(trimmed).then((result) => {
+            if (!result.ok) {
+              setNoteKind("err");
+              setNote(result.error ?? "Could not clear device lock");
+              return;
+            }
+            setNoteKind("ok");
+            setNote(result.message ?? "Done.");
+            setEmail("");
+          });
+        }}
+      >
+        <label className="block">
+          <span className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
+            Email
+          </span>
+          <input
+            type="email"
+            autoComplete="off"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="user@example.com"
+            className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={busy || !email.trim()}
+          className="rounded-full bg-[linear-gradient(90deg,var(--cta-from),var(--cta-to))] px-5 py-2.5 text-[0.7rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-35"
+        >
+          {busy ? "Clearing…" : "Reactivate email"}
+        </button>
+      </form>
+      {note ? (
+        <p
+          className={`mt-4 text-sm ${
+            noteKind === "ok" ? "text-edge" : "text-signal"
+          }`}
+        >
+          {note}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1693,6 +1790,7 @@ export function AdminDashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [subBusy, setSubBusy] = useState(false);
   const [mentorBusy, setMentorBusy] = useState(false);
+  const [reactivateBusy, setReactivateBusy] = useState(false);
 
   const role: AdminActor["role"] = session?.role ?? "superadmin";
   const visibleNav = NAV.filter((item) => item.roles.includes(role));
@@ -2080,6 +2178,21 @@ export function AdminDashboard() {
                     setSaveError(null);
                   }
                 });
+              }}
+            />
+          ) : null}
+          {nav === "reactivate-email" && role === "superadmin" ? (
+            <ReactivateEmailPanel
+              busy={reactivateBusy}
+              onReactivate={async (email) => {
+                setReactivateBusy(true);
+                setSaveError(null);
+                const result = await remoteReactivateEmail(email);
+                setReactivateBusy(false);
+                if (!result.ok) {
+                  setSaveError(result.error ?? "Could not reactivate email");
+                }
+                return result;
               }}
             />
           ) : null}

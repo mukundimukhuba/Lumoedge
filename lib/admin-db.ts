@@ -592,16 +592,53 @@ export async function assertDeviceBindingDb(input: {
   };
 }
 
-/** Superadmin-only: clear a device bind so the email can attach to a new device. */
-export async function clearDeviceBindingDb(email: string): Promise<boolean> {
+export type ClearedDeviceBinding = {
+  email: string;
+  deviceId: string;
+  boundAt: string;
+  licenseKeyId: string | null;
+};
+
+/**
+ * Superadmin-only: clear the one-email→one-device lock (`le_device_bindings`)
+ * so the email can Activate EA on a new device.
+ */
+export async function clearDeviceBindingDb(
+  email: string,
+): Promise<{ cleared: boolean; previous: ClearedDeviceBinding | null }> {
   const supabase = createAdminClient();
   const needle = email.trim().toLowerCase();
-  const { error, count } = await supabase
+  if (!needle || !needle.includes("@")) {
+    return { cleared: false, previous: null };
+  }
+
+  const { data: existing, error: readError } = await supabase
     .from("le_device_bindings")
-    .delete({ count: "exact" })
+    .select("*")
+    .eq("email", needle)
+    .maybeSingle();
+  throwIfError(readError, "read device binding before clear");
+
+  if (!existing) {
+    return { cleared: false, previous: null };
+  }
+
+  const row = existing as DeviceBindingRow;
+  const { error } = await supabase
+    .from("le_device_bindings")
+    .delete()
     .eq("email", needle);
   throwIfError(error, "clear device binding");
-  return (count ?? 0) > 0;
+
+  return {
+    cleared: true,
+    previous: {
+      email: row.email,
+      deviceId: row.device_id,
+      boundAt: row.bound_at,
+      licenseKeyId: row.license_key_id,
+    },
+  };
 }
 
 function escapeIlikeExact(value: string) {

@@ -559,6 +559,59 @@ export async function remoteClearSubscribers(): Promise<{
   }
 }
 
+/** Superadmin-only: clear one-device bind so email can Activate EA elsewhere. */
+export async function remoteReactivateEmail(email: string): Promise<{
+  ok: boolean;
+  cleared?: boolean;
+  message?: string;
+  previous?: {
+    email: string;
+    deviceId: string;
+    boundAt: string;
+    licenseKeyId: string | null;
+  } | null;
+  error?: string;
+  forbidden?: boolean;
+}> {
+  try {
+    const response = await fetch("/api/admin/reactivate-email", {
+      method: "POST",
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ email }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      cleared?: boolean;
+      message?: string;
+      previous?: {
+        email: string;
+        deviceId: string;
+        boundAt: string;
+        licenseKeyId: string | null;
+      } | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+        forbidden: response.status === 403,
+      };
+    }
+    return {
+      ok: true,
+      cleared: payload.cleared ?? false,
+      message: payload.message,
+      previous: payload.previous ?? null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
 export async function remoteKeysForEmail(email: string): Promise<
   { key: LicenseKey; eaName: string; ea: ManagedEa | null }[]
 > {
