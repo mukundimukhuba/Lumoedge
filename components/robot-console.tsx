@@ -210,6 +210,53 @@ const ICONS = {
   remove: IconRemove,
 } as const;
 
+function ConsoleEaHeroBackground({
+  src,
+  isDataUrl,
+  blurred,
+  showFilament,
+}: {
+  src: string;
+  isDataUrl: boolean;
+  blurred: boolean;
+  showFilament: boolean;
+}) {
+  // Soften the ink wash when blurred so the 60% EA blur stays readable behind panels.
+  const wash = blurred
+    ? "bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.08),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.28)_0%,rgba(6,8,12,0.45)_42%,rgba(6,8,12,0.72)_100%)]"
+    : "bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]";
+
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div
+        className={`console-hero-blur-wrap${blurred ? " is-blurred" : ""}`}
+      >
+        {isDataUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={src}
+            alt=""
+            className="console-hero-media absolute inset-0 h-full w-full object-cover object-[center_top]"
+          />
+        ) : (
+          <Image
+            src={src}
+            alt=""
+            fill
+            priority
+            sizes="100vw"
+            className="console-hero-media object-cover object-[center_top]"
+          />
+        )}
+      </div>
+      <div className={`absolute inset-0 ${wash}`} />
+      {showFilament ? (
+        <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
+      ) : null}
+    </div>
+  );
+}
+
 function ConsoleBottomNav({
   active,
   onHome,
@@ -1695,7 +1742,7 @@ function MetatraderPanel({
   }
 
   return (
-    <div className="console-panel relative z-10 flex h-dvh min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
+    <div className="console-panel relative z-10 flex h-dvh min-h-dvh flex-col overflow-hidden bg-ink/40 text-ivory">
       <header className="flex shrink-0 items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
         <button
           type="button"
@@ -2033,7 +2080,7 @@ function MetatraderPanel({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-line/60 bg-ink pt-1">
+        <div className="shrink-0 border-t border-line/60 bg-ink/35 pt-1">
           <ConsoleBottomNav
             active="metatrader"
             onHome={onHome}
@@ -2109,7 +2156,7 @@ function CalendarScreen({ onBack }: { onBack: () => void }) {
   }, []);
 
   return (
-    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/40 text-ivory">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
         <button
           type="button"
@@ -2230,7 +2277,7 @@ function SettingsPanel({
 
   if (screen === "colour") {
     return (
-      <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+      <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/40 text-ivory">
         <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
           <button
             type="button"
@@ -2317,7 +2364,7 @@ function SettingsPanel({
   ] as const;
 
   return (
-    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink text-ivory">
+    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/40 text-ivory">
       <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
         <button
           type="button"
@@ -2881,6 +2928,138 @@ export function RobotConsole() {
     );
   }
 
+  // Persistent EA hero: sharp on HOME + Symbols; 60% blur on Settings + metatrader.
+  // Scan keeps its own opaque panel (no shared hero).
+  const heroBlurred = view === "settings" || view === "metatrader";
+  const showSharedHero = view !== "scan";
+
+  const homeShell = (
+    <>
+      <header className="relative z-20 flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-10">
+        <Link
+          href="/"
+          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
+        >
+          Home
+        </Link>
+        <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
+          Console
+        </span>
+      </header>
+
+      <main className="relative z-10 flex flex-1 flex-col justify-end">
+        <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
+          <div className="flex flex-col items-center text-center">
+            {activeEa ? (
+              <button
+                type="button"
+                onClick={onBrandLogoTripleTap}
+                aria-label={`${consoleTitle} logo`}
+                className="console-rise relative mb-4 h-24 w-24 overflow-hidden rounded-full border border-white/25 bg-ink-elevated sm:h-28 sm:w-28"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={
+                    activeEa.imageDataUrl ||
+                    "/media/lumoedge-logo-robot.png"
+                  }
+                  alt=""
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={onBrandLogoTripleTap}
+              className="console-rise font-display text-[clamp(2.1rem,10vw,3.5rem)] leading-none font-semibold tracking-[0.06em] text-ivory uppercase"
+              aria-label={consoleTitle}
+            >
+              {consoleTitle}
+            </button>
+            <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
+              powered by lumoedge.
+            </p>
+          </div>
+
+          <div className="console-rise-delay-2 mt-8 grid w-full grid-cols-4 gap-1 sm:mt-10">
+            {ACTIONS.map((action) => {
+              const Icon = ICONS[action.id];
+              const isPressed = pressed === action.id;
+              return (
+                <button
+                  key={action.id}
+                  type="button"
+                  onClick={() => onAction(action.id)}
+                  className={`group flex flex-col items-center gap-2 px-1 py-2 text-ivory transition-[transform,color] duration-200 hover:text-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
+                    isPressed || (action.id === "start" && eaRunning)
+                      ? "scale-95 text-signal"
+                      : ""
+                  }`}
+                >
+                  <span className="flex h-9 w-9 items-center justify-center">
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <span className="text-[0.62rem] font-semibold tracking-[0.16em]">
+                    {action.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="console-rise-delay-3 mt-5 sm:mt-6">
+            <button
+              type="button"
+              onClick={() =>
+                flash(
+                  "add",
+                  "Host flow stubbed — connect a robot key when auth is live.",
+                )
+              }
+              className={`console-cta relative flex w-full items-center gap-4 overflow-hidden rounded-full px-5 py-4 text-left transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
+                pressed === "add" ? "scale-[0.99]" : ""
+              }`}
+            >
+              <span
+                aria-hidden
+                className="console-cta-sheen pointer-events-none absolute inset-0"
+              />
+              <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center text-2xl font-light text-ivory">
+                +
+              </span>
+              <span className="relative z-10 flex min-w-0 flex-col">
+                <span className="text-sm font-bold tracking-[0.14em] text-ivory uppercase sm:text-[0.95rem]">
+                  Add robot
+                </span>
+                <span className="mt-0.5 text-[0.65rem] font-medium tracking-[0.18em] text-white/80 uppercase">
+                  Host robot key
+                </span>
+              </span>
+            </button>
+          </div>
+
+          <div
+            aria-live="polite"
+            className={`mx-auto mt-4 flex min-h-10 max-w-md items-center justify-center px-2 transition-opacity duration-300 ${
+              status ? "opacity-100" : "opacity-0"
+            }`}
+          >
+            <p className="text-center text-xs tracking-wide text-mist">
+              {status ?? "\u00a0"}
+            </p>
+          </div>
+
+          <ConsoleBottomNav
+            active="home"
+            onHome={() => setView("home")}
+            onMetatrader={() => setView("metatrader")}
+            onSettings={() => setView("settings")}
+          />
+        </section>
+      </main>
+    </>
+  );
+
   const shell =
     view === "symbols" ? (
       <SymbolsPanel onBack={() => setView("home")} />
@@ -2906,157 +3085,24 @@ export function RobotConsole() {
         onThemeChange={setThemeId}
       />
     ) : (
-      <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
-        <div aria-hidden className="pointer-events-none absolute inset-0">
-          {consoleHeroIsData ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={consoleHeroSrc}
-              alt=""
-              className="console-hero-media absolute inset-0 h-full w-full object-cover object-[center_top]"
-            />
-          ) : (
-            <Image
-              src={consoleHeroSrc}
-              alt=""
-              fill
-              priority
-              sizes="100vw"
-              className="console-hero-media object-cover object-[center_top]"
-            />
-          )}
-          <div className="absolute inset-0 bg-[radial-gradient(72%_50%_at_50%_18%,rgba(255,106,42,0.1),transparent_60%),linear-gradient(180deg,rgba(6,8,12,0.22)_0%,rgba(6,8,12,0.06)_24%,rgba(6,8,12,0.42)_56%,rgba(6,8,12,0.96)_100%)]" />
-          <div className="console-filament pointer-events-none absolute inset-x-0 top-[8%] mx-auto h-[40%] w-[min(100vw,34rem)] opacity-50" />
-        </div>
-
-        <header className="relative z-20 flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-10">
-          <Link
-            href="/"
-            className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
-          >
-            Home
-          </Link>
-          <span className="text-[0.65rem] font-medium tracking-[0.28em] text-mist uppercase">
-            Console
-          </span>
-        </header>
-
-        <main className="relative z-10 flex flex-1 flex-col justify-end">
-          <section className="mx-auto flex w-full max-w-lg flex-col px-5 pb-3 sm:max-w-xl sm:px-8">
-            <div className="flex flex-col items-center text-center">
-              {activeEa ? (
-                <button
-                  type="button"
-                  onClick={onBrandLogoTripleTap}
-                  aria-label={`${consoleTitle} logo`}
-                  className="console-rise relative mb-4 h-24 w-24 overflow-hidden rounded-full border border-white/25 bg-ink-elevated sm:h-28 sm:w-28"
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={
-                      activeEa.imageDataUrl ||
-                      "/media/lumoedge-logo-robot.png"
-                    }
-                    alt=""
-                    className="absolute inset-0 h-full w-full object-cover"
-                  />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={onBrandLogoTripleTap}
-                className="console-rise font-display text-[clamp(2.1rem,10vw,3.5rem)] leading-none font-semibold tracking-[0.06em] text-ivory uppercase"
-                aria-label={consoleTitle}
-              >
-                {consoleTitle}
-              </button>
-              <p className="console-rise-delay-1 mt-2 text-[0.72rem] font-medium tracking-[0.08em] text-fog normal-case">
-                powered by lumoedge.
-              </p>
-            </div>
-
-            <div className="console-rise-delay-2 mt-8 grid w-full grid-cols-4 gap-1 sm:mt-10">
-              {ACTIONS.map((action) => {
-                const Icon = ICONS[action.id];
-                const isPressed = pressed === action.id;
-                return (
-                  <button
-                    key={action.id}
-                    type="button"
-                    onClick={() => onAction(action.id)}
-                    className={`group flex flex-col items-center gap-2 px-1 py-2 text-ivory transition-[transform,color] duration-200 hover:text-signal focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
-                      isPressed || (action.id === "start" && eaRunning)
-                        ? "scale-95 text-signal"
-                        : ""
-                    }`}
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center">
-                      <Icon className="h-5 w-5" />
-                    </span>
-                    <span className="text-[0.62rem] font-semibold tracking-[0.16em]">
-                      {action.label}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="console-rise-delay-3 mt-5 sm:mt-6">
-              <button
-                type="button"
-                onClick={() =>
-                  flash(
-                    "add",
-                    "Host flow stubbed — connect a robot key when auth is live.",
-                  )
-                }
-                className={`console-cta relative flex w-full items-center gap-4 overflow-hidden rounded-full px-5 py-4 text-left transition-transform duration-200 hover:scale-[1.01] active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal ${
-                  pressed === "add" ? "scale-[0.99]" : ""
-                }`}
-              >
-                <span
-                  aria-hidden
-                  className="console-cta-sheen pointer-events-none absolute inset-0"
-                />
-                <span className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center text-2xl font-light text-ivory">
-                  +
-                </span>
-                <span className="relative z-10 flex min-w-0 flex-col">
-                  <span className="text-sm font-bold tracking-[0.14em] text-ivory uppercase sm:text-[0.95rem]">
-                    Add robot
-                  </span>
-                  <span className="mt-0.5 text-[0.65rem] font-medium tracking-[0.18em] text-white/80 uppercase">
-                    Host robot key
-                  </span>
-                </span>
-              </button>
-            </div>
-
-            <div
-              aria-live="polite"
-              className={`mx-auto mt-4 flex min-h-10 max-w-md items-center justify-center px-2 transition-opacity duration-300 ${
-                status ? "opacity-100" : "opacity-0"
-              }`}
-            >
-              <p className="text-center text-xs tracking-wide text-mist">
-                {status ?? "\u00a0"}
-              </p>
-            </div>
-
-            <ConsoleBottomNav
-              active="home"
-              onHome={() => setView("home")}
-              onMetatrader={() => setView("metatrader")}
-              onSettings={() => setView("settings")}
-            />
-          </section>
-        </main>
-      </div>
+      homeShell
     );
 
   return (
     <>
-      {shell}
+      {showSharedHero ? (
+        <div className="console-shell relative flex min-h-dvh flex-col overflow-hidden bg-ink text-ivory">
+          <ConsoleEaHeroBackground
+            src={consoleHeroSrc}
+            isDataUrl={consoleHeroIsData}
+            blurred={heroBlurred}
+            showFilament={view === "home"}
+          />
+          {shell}
+        </div>
+      ) : (
+        shell
+      )}
       {eaRunning && !eaMenuOpen ? (
         <EaControlBubble
           onOpen={() => setEaMenuOpen(true)}

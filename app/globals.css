@@ -181,6 +181,21 @@ body {
   will-change: transform;
 }
 
+/* Wrap keeps hero-drift transform free of blur/scale conflict */
+.console-hero-blur-wrap {
+  position: absolute;
+  inset: 0;
+  transition:
+    filter 320ms ease,
+    transform 320ms ease;
+}
+
+/* 60% of a 30px design blur budget — Settings + metatrader only */
+.console-hero-blur-wrap.is-blurred {
+  filter: blur(18px);
+  transform: scale(1.12);
+}
+
 .console-cta {
   background: linear-gradient(90deg, var(--cta-from), var(--cta-to));
 }
@@ -273,6 +288,7 @@ body {
   .light-pulse,
   .console-filament,
   .console-hero-media,
+  .console-hero-blur-wrap,
   .console-cta-sheen,
   .console-ea-bubble,
   .console-radar-sweep,
