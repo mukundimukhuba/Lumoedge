@@ -32,6 +32,17 @@ import {
   type TradePush,
 } from "@/lib/admin-store";
 import {
+  clampLotsize,
+  clampTrades,
+  loadAllowedSymbols,
+  saveAllowedSymbols,
+  type AllowedSymbol,
+  LOT_MAX,
+  LOT_MIN,
+  TRADES_MAX,
+  TRADES_MIN,
+} from "@/lib/allowed-symbols";
+import {
   scanChartViaApi,
   scanChartWithTesseract,
   tradeCommentForEa,
@@ -44,6 +55,7 @@ import {
   type TradeLevels,
 } from "@/lib/mt5-levels";
 import { getOrCreateDeviceId, invalidateLocalDeviceId } from "@/lib/device-id";
+import { AutoTradeEngineOverlay } from "@/components/auto-trade-engine";
 import {
   remoteClaimDevice,
   remoteDismissTrade,
@@ -62,19 +74,12 @@ type ActionId = "start" | "symbols" | "scan" | "remove" | "add";
 type ConsoleView = "home" | "symbols" | "scan" | "metatrader" | "settings";
 type BottomNavId = "home" | "metatrader" | "settings";
 
-type AllowedSymbol = {
-  symbol: string;
-  name: string;
-  lotsize: string;
-  trades: string;
-};
-
 const ACTIONS: {
   id: Exclude<ActionId, "add">;
   label: string;
   hint?: string;
 }[] = [
-  { id: "start", label: "START", hint: "Engine armed — awaiting host key." },
+  { id: "start", label: "START", hint: "Auto Trade Engine — scan Quotes & OrderSend." },
   { id: "symbols", label: "SYMBOLS" },
   { id: "scan", label: "SCAN" },
   {
@@ -311,7 +316,9 @@ function ConsoleBottomNav({
 function SymbolsPanel({ onBack }: { onBack: () => void }) {
   const [tab, setTab] = useState<"allow" | "allowed">("allow");
   const [query, setQuery] = useState("");
-  const [allowed, setAllowed] = useState<AllowedSymbol[]>([]);
+  const [allowed, setAllowed] = useState<AllowedSymbol[]>(() =>
+    typeof window === "undefined" ? [] : loadAllowedSymbols(),
+  );
   const [selected, setSelected] = useState<{
     symbol: string;
     name: string;
@@ -320,6 +327,11 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
   const [trades, setTrades] = useState("1");
   const [formError, setFormError] = useState<string | null>(null);
   const lotInputRef = useRef<HTMLInputElement>(null);
+
+  function commitAllowed(next: AllowedSymbol[]) {
+    setAllowed(next);
+    saveAllowedSymbols(next);
+  }
 
   const typedSymbol = query.trim();
   const normalizedQuery = typedSymbol.toLowerCase();
@@ -378,31 +390,26 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
     event.preventDefault();
     if (!selected) return;
 
-    const lot = lotsize.trim();
-    const tradeCount = trades.trim();
-    const lotValue = Number(lot);
-    const tradesValue = Number(tradeCount);
+    const lotValue = clampLotsize(lotsize.trim());
+    const tradesValue = clampTrades(trades.trim());
 
-    if (!lot || Number.isNaN(lotValue) || lotValue <= 0) {
-      setFormError("Enter a valid lot size greater than 0.");
+    if (lotValue === null) {
+      setFormError(`Lot size must be between ${LOT_MIN} and ${LOT_MAX}.`);
       return;
     }
-    if (
-      !tradeCount ||
-      Number.isNaN(tradesValue) ||
-      !Number.isInteger(tradesValue) ||
-      tradesValue < 1
-    ) {
-      setFormError("Enter how many trades as a whole number ≥ 1.");
+    if (tradesValue === null) {
+      setFormError(
+        `Trades must be a whole number from ${TRADES_MIN} to ${TRADES_MAX}.`,
+      );
       return;
     }
 
-    setAllowed((prev) => [
-      ...prev.filter((item) => item.symbol !== selected.symbol),
+    commitAllowed([
+      ...allowed.filter((item) => item.symbol !== selected.symbol),
       {
         symbol: selected.symbol,
         name: selected.name,
-        lotsize: lot,
+        lotsize: String(lotValue),
         trades: String(tradesValue),
       },
     ]);
@@ -413,7 +420,7 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
   }
 
   function removeAllowed(symbol: string) {
-    setAllowed((prev) => prev.filter((item) => item.symbol !== symbol));
+    commitAllowed(allowed.filter((item) => item.symbol !== symbol));
     if (selected?.symbol === symbol) cancelDraft();
   }
 
@@ -682,30 +689,32 @@ function SymbolsPanel({ onBack }: { onBack: () => void }) {
               Configure {selected.symbol}
             </h3>
             <p className="mt-2 text-xs leading-relaxed text-fog">
-              Choosing a symbol does not save it. Enter lot size and trades,
-              then Save.
+              Choosing a symbol does not save it. Lot {LOT_MIN}–{LOT_MAX},
+              trades {TRADES_MIN}–{TRADES_MAX}, then Save for Auto Trade.
             </p>
             <div className="mt-5 grid gap-4">
               <label className="block text-xs tracking-[0.12em] text-fog uppercase">
-                Lot size
+                Lot size ({LOT_MIN}–{LOT_MAX})
                 <input
                   ref={lotInputRef}
                   type="number"
                   inputMode="decimal"
                   step="0.01"
-                  min="0.01"
+                  min={LOT_MIN}
+                  max={LOT_MAX}
                   value={lotsize}
                   onChange={(event) => setLotsize(event.target.value)}
                   className="mt-2 w-full border border-line bg-ink px-3 py-2.5 text-sm normal-case tracking-normal text-ivory outline-none focus:border-signal/50"
                 />
               </label>
               <label className="block text-xs tracking-[0.12em] text-fog uppercase">
-                Trades
+                Trades ({TRADES_MIN}–{TRADES_MAX})
                 <input
                   type="number"
                   inputMode="numeric"
                   step="1"
-                  min="1"
+                  min={TRADES_MIN}
+                  max={TRADES_MAX}
                   value={trades}
                   onChange={(event) => setTrades(event.target.value)}
                   className="mt-2 w-full border border-line bg-ink px-3 py-2.5 text-sm normal-case tracking-normal text-ivory outline-none focus:border-signal/50"
@@ -1063,7 +1072,7 @@ function ScanPanel({
       }
       if (!plan) {
         lastError =
-          "Could not build SL→entry→TP1/TP2/TP3 from daily PriceHistoryEx. Reconnect MT5 or check symbol.";
+          "Could not build ATR/structure SL→TP1/TP2/TP3 from M15 bars. Reconnect MT5 or check symbol.";
         setFormError(lastError);
         persistHistory([
           {
@@ -1082,7 +1091,7 @@ function ScanPanel({
       }
 
       for (let i = 0; i < tradesCount; i += 1) {
-        // Cycle TP1/TP2/TP3 across fills; single trade uses TP3 (full 1:3).
+        // Cycle TP1/TP2/TP3 (1R / 1.5R / 2R); single trade uses TP3 (2R).
         const tpIndex = tradesCount === 1 ? 3 : (i % 3) + 1;
         const takeprofit =
           tradesCount === 1 ? plan.tp3 : takeProfitForIndex(plan, i);
@@ -1497,7 +1506,7 @@ function ScanPanel({
             </div>
             <div className="mt-3 border border-line/80 bg-ink px-3 py-3">
               <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
-                Daily levels · SL → entry → TP1/TP2/TP3 (1:3)
+                ATR/structure · SL → entry → TP1/TP2/TP3 (1 / 1.5 / 2R)
               </p>
               {levelsLoading ? (
                 <p className="mt-2 text-xs text-fog">Reading PriceHistoryEx…</p>
@@ -1520,17 +1529,23 @@ function ScanPanel({
                     <dd>{formatLevel(levels.tp1)}</dd>
                   </div>
                   <div>
-                    <dt className="text-fog">TP2 · 2R</dt>
+                    <dt className="text-fog">TP2 · 1.5R</dt>
                     <dd>{formatLevel(levels.tp2)}</dd>
                   </div>
                   <div>
-                    <dt className="text-fog">TP3 · 3R</dt>
+                    <dt className="text-fog">TP3 · 2R</dt>
                     <dd>{formatLevel(levels.tp3)}</dd>
                   </div>
+                  {"atr" in levels && typeof levels.atr === "number" ? (
+                    <div>
+                      <dt className="text-fog">ATR</dt>
+                      <dd>{formatLevel(levels.atr)}</dd>
+                    </div>
+                  ) : null}
                 </dl>
               ) : (
                 <p className="mt-2 text-xs text-fog">
-                  Connect MT5 under metatrader to compute daily SL/TPs.
+                  Connect MT5 under metatrader to compute ATR/structure SL/TPs.
                 </p>
               )}
             </div>
@@ -1539,8 +1554,8 @@ function ScanPanel({
               {tradesCount === 1 ? "" : "s"} · comment{" "}
               {tradeCommentForEa(eaName)}
               {tradesCount === 1
-                ? " · OrderSend uses TP3 (1:3)"
-                : " · fills cycle TP1→TP2→TP3"}
+                ? " · OrderSend uses TP3 (2R)"
+                : " · fills cycle TP1→TP2→TP3 (1 / 1.5 / 2R)"}
             </p>
             <button
               type="button"
@@ -2843,6 +2858,7 @@ export function RobotConsole() {
   const [pressed, setPressed] = useState<ActionId | null>(null);
   const [eaRunning, setEaRunning] = useState(false);
   const [eaMenuOpen, setEaMenuOpen] = useState(false);
+  const [autoEngineOpen, setAutoEngineOpen] = useState(false);
   const [tradesRunning, setTradesRunning] = useState(0);
   const [eaLog, setEaLog] = useState<string[]>([
     "EA idle — press START on Home.",
@@ -3011,18 +3027,33 @@ export function RobotConsole() {
     setPressed("start");
     window.setTimeout(() => setPressed(null), 220);
     setEaRunning(true);
+    setEaMenuOpen(false);
     setTradesRunning(0);
     setEaLog([
-      "EA armed on console.",
-      "Floating control ready.",
-      "Awaiting script / trades.",
+      "Auto Trade Engine armed.",
+      "Scanning Quotes when ConnectEx is live.",
+      "Tap the bubble for Script / Stop EA.",
     ]);
-    setStatus("EA floating — tap the bubble for controls.");
+    const broker = loadActiveBrokerLink();
+    if (!broker?.token) {
+      setStatus("ConnectEx required — open metatrader and Connect.");
+      setAutoEngineOpen(true);
+      return;
+    }
+    const quotes = loadAllowedSymbols();
+    if (quotes.length === 0) {
+      setStatus("Add Allowed symbols under SYMBOLS, then START again.");
+      setAutoEngineOpen(true);
+      return;
+    }
+    setStatus("Auto Trade Engine scanning Quotes…");
+    setAutoEngineOpen(true);
   }
 
   function stopEa() {
     setEaRunning(false);
     setEaMenuOpen(false);
+    setAutoEngineOpen(false);
     setTradesRunning(0);
     setEaLog(["EA stopped."]);
     setStatus("EA stopped.");
@@ -3272,25 +3303,46 @@ export function RobotConsole() {
           logoUrl={activeEa?.imageDataUrl || trackedBroker?.logoUrl}
           onClose={() => setEaMenuOpen(false)}
           onScript={() => {
+            setEaMenuOpen(false);
             setEaLog([
-              "Script attached (stub).",
+              "Script → Auto Trade Engine.",
+              "Walking Allowed Quotes with candle gate ≥70%.",
               activeEa
-                ? `${activeEa.name} ready — local preview only.`
-                : "Host key pending — local preview only.",
-              "Ready for trade signals.",
+                ? `${activeEa.name} · ${tradeCommentForEa(activeEa.name)}`
+                : "lumoedge~lumoedge",
             ]);
-            setStatus("Script controls stubbed for this preview.");
+            setStatus("Auto Trade Engine scanning…");
+            setAutoEngineOpen(true);
           }}
           onTradesRunning={() => {
-            setTradesRunning((count) => (count > 0 ? count : 2));
             setEaLog([
-              "Trades running (stub).",
-              "Open trades: 2 / watchlist active.",
-              "No live broker fill in this preview.",
+              `Trades running: ${tradesRunning}.`,
+              "History updates after OrderSend fills.",
+              "Stop EA cancels the next engine pass.",
             ]);
-            setStatus("Trades running — preview counters only.");
+            setStatus(
+              tradesRunning > 0
+                ? `${tradesRunning} trades opened this session.`
+                : "No opens yet — run Script / START.",
+            );
           }}
           onStopEa={stopEa}
+        />
+      ) : null}
+      {autoEngineOpen ? (
+        <AutoTradeEngineOverlay
+          open={autoEngineOpen}
+          eaName={activeEa?.name ?? null}
+          onClose={() => setAutoEngineOpen(false)}
+          onOpened={(count) => {
+            setTradesRunning(count);
+            setEaLog([
+              `Auto Trade opened ${count}.`,
+              "Check history in the engine panel.",
+              "Tap bubble for Stop EA.",
+            ]);
+          }}
+          onStatus={setStatus}
         />
       ) : null}
       {pendingTrade ? (
