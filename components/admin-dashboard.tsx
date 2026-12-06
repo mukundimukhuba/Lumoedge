@@ -42,6 +42,7 @@ import {
   remoteUpsertEa,
   type BackendMode,
 } from "@/lib/remote-admin";
+import { fetchWithTimeout } from "@/lib/with-timeout";
 
 type NavId =
   | "dashboard"
@@ -1742,11 +1743,15 @@ export function AdminDashboard() {
     setUnlockBusy(true);
     setUnlockError(null);
     try {
-      const response = await fetch("/api/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(input),
-      });
+      const response = await fetchWithTimeout(
+        "/api/admin/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(input),
+        },
+        15_000,
+      );
       const payload = (await response.json()) as {
         ok?: boolean;
         token?: string;
@@ -1788,7 +1793,11 @@ export function AdminDashboard() {
       setSessionProbe("idle");
     } catch (error) {
       setUnlockError(
-        error instanceof Error ? error.message : "Could not unlock admin.",
+        error instanceof Error && error.name === "AbortError"
+          ? "Sign-in timed out. Try again."
+          : error instanceof Error
+            ? error.message
+            : "Could not unlock admin.",
       );
     }
     setUnlockBusy(false);

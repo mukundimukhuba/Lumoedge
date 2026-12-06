@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import { registerCoverAccountDb } from "@/lib/admin-db";
 import { isAdminConfigured } from "@/lib/supabase/admin";
+import {
+  sanitizeUpstreamError,
+  TimeoutError,
+  withTimeout,
+} from "@/lib/with-timeout";
+
+export const maxDuration = 20;
+
+const SIGNUP_MS = 15_000;
 
 export async function POST(request: Request) {
   if (!isAdminConfigured()) {
@@ -34,12 +43,16 @@ export async function POST(request: Request) {
       );
     }
 
-    const { mentor, subscriber } = await registerCoverAccountDb({
-      name,
-      email,
-      contact,
-      password,
-    });
+    const { mentor, subscriber } = await withTimeout(
+      registerCoverAccountDb({
+        name,
+        email,
+        contact,
+        password,
+      }),
+      SIGNUP_MS,
+      "Create account",
+    );
 
     return NextResponse.json({
       ok: true,
@@ -49,9 +62,20 @@ export async function POST(request: Request) {
         "Account created. Wait for Mentors approval before signing in to the admin portal.",
     });
   } catch (error) {
-    const message =
+    const raw =
       error instanceof Error ? error.message : "Could not create account.";
-    const status = /already exists/i.test(message) ? 409 : 500;
+    const message = sanitizeUpstreamError(
+      raw,
+      error instanceof TimeoutError
+        ? "Create account timed out. Try again."
+        : "Could not create account. Try again.",
+    );
+    const status =
+      error instanceof TimeoutError
+        ? 504
+        : /already exists/i.test(message)
+          ? 409
+          : 500;
     return NextResponse.json({ ok: false, error: message }, { status });
   }
 }

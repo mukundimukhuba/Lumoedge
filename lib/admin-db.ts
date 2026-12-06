@@ -11,6 +11,7 @@ import type {
   TradePush,
 } from "@/lib/admin-store";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sanitizeUpstreamError } from "@/lib/with-timeout";
 
 type MentorRow = {
   id: string;
@@ -173,7 +174,10 @@ function mapSettings(row: SettingsRow | null): AdminSettings {
 }
 
 function throwIfError(error: { message: string } | null, context: string) {
-  if (error) throw new Error(`${context}: ${error.message}`);
+  if (!error) return;
+  throw new Error(
+    `${context}: ${sanitizeUpstreamError(error.message, "Database unavailable. Try again.")}`,
+  );
 }
 
 export async function fetchAdminState(

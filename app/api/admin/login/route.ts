@@ -11,6 +11,16 @@ import {
   isSuperadminEmail,
   isSuperadminSeedConfigured,
 } from "@/lib/superadmin";
+import {
+  sanitizeUpstreamError,
+  TimeoutError,
+  withTimeout,
+} from "@/lib/with-timeout";
+
+export const maxDuration = 20;
+
+const AUTH_MS = 12_000;
+const DB_MS = 12_000;
 
 async function verifyPassword(email: string, password: string) {
   const { url, anonKey, isConfigured } = getSupabasePublicEnv();
@@ -20,35 +30,40 @@ async function verifyPassword(email: string, password: string) {
   const supabase = createClient(url, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { error } = await supabase.auth.signInWithPassword({
-    email,
-    password,
-  });
+  const { error } = await withTimeout(
+    supabase.auth.signInWithPassword({
+      email,
+      password,
+    }),
+    AUTH_MS,
+    "Portal sign-in",
+  );
   if (error) {
     return { ok: false as const, error: "UNAUTHORIZED" as const };
   }
   return { ok: true as const };
 }
 
+function jsonError(error: string, status: number, hint?: string) {
+  return NextResponse.json(
+    hint ? { ok: false, error, hint } : { ok: false, error },
+    { status },
+  );
+}
+
 export async function POST(request: Request) {
   if (!isAdminAuthConfigured()) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "ADMIN_API_SECRET_NOT_CONFIGURED",
-        hint: "Set ADMIN_API_SECRET (≥16 chars) so admin sessions can be signed.",
-      },
-      { status: 503 },
+    return jsonError(
+      "ADMIN_API_SECRET_NOT_CONFIGURED",
+      503,
+      "Set ADMIN_API_SECRET (≥16 chars) so admin sessions can be signed.",
     );
   }
   if (!getSuperadminEmail()) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: "SUPERADMIN_EMAIL_NOT_CONFIGURED",
-        hint: "Set SUPERADMIN_EMAIL on the host.",
-      },
-      { status: 503 },
+    return jsonError(
+      "SUPERADMIN_EMAIL_NOT_CONFIGURED",
+      503,
+      "Set SUPERADMIN_EMAIL on the host.",
     );
   }
 
@@ -60,37 +75,35 @@ export async function POST(request: Request) {
     const email = (body.email ?? "").trim().toLowerCase();
     const password = body.password ?? "";
     if (!email || !password) {
-      return NextResponse.json(
-        { ok: false, error: "Email and password are required." },
-        { status: 400 },
-      );
+      return jsonError("Email and password are required.", 400);
     }
 
     // Full admin only for the configured SUPERADMIN_EMAIL (Mukundi).
     if (isSuperadminEmail(email)) {
+      // Prefer fast Auth sign-in. Only seed/repair when Auth rejects the
+      // password but it still matches SUPERADMIN_PASSWORD (first boot / drift).
+      let verified = await verifyPassword(email, password);
+      if (!verified.ok && verified.error === "SUPABASE_NOT_CONFIGURED") {
+        return jsonError(verified.error, 503);
+      }
+
       const envPassword = getSuperadminPassword();
       const matchesSeed =
         isSuperadminSeedConfigured() && password === envPassword;
 
-      if (matchesSeed) {
+      if (!verified.ok && matchesSeed) {
         const seeded = await ensureSuperadminUser();
         if (!seeded.ok) {
-          return NextResponse.json(
-            {
-              ok: false,
-              error: seeded.error ?? "Could not prepare portal login",
-            },
-            { status: 500 },
+          return jsonError(
+            seeded.error ?? "Could not prepare portal login",
+            500,
           );
         }
-      } else {
-        const verified = await verifyPassword(email, password);
-        if (!verified.ok) {
-          return NextResponse.json(
-            { ok: false, error: verified.error },
-            { status: verified.error === "SUPABASE_NOT_CONFIGURED" ? 503 : 401 },
-          );
-        }
+        verified = { ok: true };
+      }
+
+      if (!verified.ok) {
+        return jsonError("UNAUTHORIZED", 401);
       }
 
       const token = mintAdminSessionToken({
@@ -100,10 +113,7 @@ export async function POST(request: Request) {
         mentorId: null,
       });
       if (!token) {
-        return NextResponse.json(
-          { ok: false, error: "ADMIN_API_SECRET_NOT_CONFIGURED" },
-          { status: 503 },
-        );
+        return jsonError("ADMIN_API_SECRET_NOT_CONFIGURED", 503);
       }
 
       return NextResponse.json({
@@ -119,25 +129,25 @@ export async function POST(request: Request) {
     // Approved mentors only — pending/declined stay locked out of admin.
     const verified = await verifyPassword(email, password);
     if (!verified.ok) {
-      return NextResponse.json(
-        { ok: false, error: verified.error },
-        { status: verified.error === "SUPABASE_NOT_CONFIGURED" ? 503 : 401 },
+      return jsonError(
+        verified.error,
+        verified.error === "SUPABASE_NOT_CONFIGURED" ? 503 : 401,
       );
     }
 
-    const mentor = await findMentorByEmailDb(email);
+    const mentor = await withTimeout(
+      findMentorByEmailDb(email),
+      DB_MS,
+      "Mentor lookup",
+    );
     if (!mentor || mentor.status !== "approved") {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            mentor?.status === "pending"
-              ? "MENTOR_PENDING"
-              : mentor?.status === "declined"
-                ? "MENTOR_DECLINED"
-                : "UNAUTHORIZED",
-        },
-        { status: 401 },
+      return jsonError(
+        mentor?.status === "pending"
+          ? "MENTOR_PENDING"
+          : mentor?.status === "declined"
+            ? "MENTOR_DECLINED"
+            : "UNAUTHORIZED",
+        401,
       );
     }
 
@@ -148,10 +158,7 @@ export async function POST(request: Request) {
       mentorId: mentor.id,
     });
     if (!token) {
-      return NextResponse.json(
-        { ok: false, error: "ADMIN_API_SECRET_NOT_CONFIGURED" },
-        { status: 503 },
-      );
+      return jsonError("ADMIN_API_SECRET_NOT_CONFIGURED", 503);
     }
 
     return NextResponse.json({
@@ -163,12 +170,12 @@ export async function POST(request: Request) {
       mentorId: mentor.id,
     });
   } catch (error) {
-    return NextResponse.json(
-      {
-        ok: false,
-        error: error instanceof Error ? error.message : "Login failed",
-      },
-      { status: 500 },
+    const status = error instanceof TimeoutError ? 504 : 500;
+    return jsonError(
+      error instanceof Error
+        ? sanitizeUpstreamError(error.message, "Login failed. Try again.")
+        : "Login failed",
+      status,
     );
   }
 }

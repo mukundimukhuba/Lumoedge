@@ -10,11 +10,22 @@ import type {
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
+import { fetchWithTimeout } from "@/lib/with-timeout";
 
 export type BackendMode = "supabase" | "local" | "unknown";
 
+/** Portal auth must fail fast — never leave CREATING… / SIGNING IN… forever. */
+const AUTH_FETCH_MS = 15_000;
+
 async function parseJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
+}
+
+function authAbortMessage(error: unknown): string {
+  if (error instanceof Error && error.name === "AbortError") {
+    return "Request timed out. Check your connection and try again.";
+  }
+  return error instanceof Error ? error.message : "Network error";
 }
 
 export async function remoteLoadAdminState(): Promise<{
@@ -225,11 +236,15 @@ export async function remoteSignUp(input: {
   password: string;
 }): Promise<{ ok: boolean; mentor?: Mentor; error?: string }> {
   try {
-    const response = await fetch("/api/auth/signup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
-    });
+    const response = await fetchWithTimeout(
+      "/api/auth/signup",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+      },
+      AUTH_FETCH_MS,
+    );
     const payload = await parseJson<{
       ok: boolean;
       mentor?: Mentor;
@@ -245,7 +260,7 @@ export async function remoteSignUp(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: authAbortMessage(error),
     };
   }
 }
@@ -256,11 +271,15 @@ export async function remoteForgotPassword(email: string): Promise<{
   error?: string;
 }> {
   try {
-    const response = await fetch("/api/auth/forgot-password", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
+    const response = await fetchWithTimeout(
+      "/api/auth/forgot-password",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      },
+      AUTH_FETCH_MS,
+    );
     const payload = await parseJson<{
       ok: boolean;
       message?: string;
@@ -276,7 +295,7 @@ export async function remoteForgotPassword(email: string): Promise<{
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: authAbortMessage(error),
     };
   }
 }
