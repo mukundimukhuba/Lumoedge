@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
-import { AccessCover } from "@/components/access-cover";
+import { AppEntry } from "@/components/app-entry";
 
 export const metadata: Metadata = {
-  title: "Get access",
+  // Absolute so iOS Add to Home Screen uses "Lumoedge", not "Get access".
+  title: {
+    absolute: "Lumoedge",
+  },
   description:
     "Enter your name and email to request Lumoedge access, wait for approval, then enter a license key.",
 };
 
-/** App access cover — Name + Email only, then wait / license / console. */
+/** Access cover ↔ console shell — same URL so PWA standalone never breaks. */
 export default function HomePage() {
-  return <AccessCover />;
+  return <AppEntry />;
 }
