@@ -72,6 +72,9 @@ export function AccessCover() {
     return remoteKeysForEmail(emailValue);
   }
 
+  const DEVICE_LOCK_MESSAGE =
+    "This email is locked to a device. Ask a superadmin to Reactivate email before you can access Lumoedge again.";
+
   async function goToLicense(emailValue: string) {
     const matched = await keysForEmail(emailValue);
     setMatchedKeys(matched);
@@ -79,6 +82,19 @@ export function AccessCover() {
     setSubscriptionStatus("approved");
     setError(null);
     setStep("license");
+  }
+
+  async function assertCurrentDevice(emailValue: string): Promise<boolean> {
+    const device = await remoteClaimDevice({
+      email: emailValue,
+      deviceId: getOrCreateDeviceId(),
+      mode: "check",
+    });
+    if (device.ok) return true;
+    clearAccessSession();
+    setError(device.message ?? DEVICE_LOCK_MESSAGE);
+    setStep("cover");
+    return false;
   }
 
   useEffect(() => {
@@ -89,19 +105,9 @@ export function AccessCover() {
         if (session.name) setName(session.name);
         if (session.email) setEmail(session.email);
         if (session.email) {
-          const device = await remoteClaimDevice({
-            email: session.email,
-            deviceId: getOrCreateDeviceId(),
-            mode: "check",
-          });
+          const deviceOk = await assertCurrentDevice(session.email);
           if (cancelled) return;
-          if (!device.ok) {
-            clearAccessSession();
-            setError(
-              device.message ??
-                "This email is already bound to another device. Access denied.",
-            );
-            setStep("cover");
+          if (!deviceOk) {
             setHydrated(true);
             return;
           }
@@ -178,6 +184,8 @@ export function AccessCover() {
       const status = remote.subscriber?.status ?? null;
       setSubscriptionStatus(status);
       if (status === "approved") {
+        const deviceOk = await assertCurrentDevice(emailValue);
+        if (cancelled || !deviceOk) return;
         await goToLicense(emailValue);
       }
     }
@@ -221,9 +229,8 @@ export function AccessCover() {
       clearAccessSession();
       setError(
         device.error === "DEVICE_MISMATCH"
-          ? "This email is already bound to another device. Open Lumoedge on that device to Activate EA — pasting the key on a new device will not unlock it."
-          : (device.message ??
-            "This email is already bound to another device. Access denied."),
+          ? DEVICE_LOCK_MESSAGE
+          : (device.message ?? DEVICE_LOCK_MESSAGE),
       );
       setStep("cover");
       return;
@@ -300,7 +307,7 @@ export function AccessCover() {
       setError(
         activated.message ??
           (activated.error === "DEVICE_MISMATCH"
-            ? "This email is already bound to another device. Access denied."
+            ? DEVICE_LOCK_MESSAGE
             : activated.error === "EMAIL_MISMATCH"
               ? "That key belongs to a different email."
               : activated.error === "EA_MISSING"

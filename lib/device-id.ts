@@ -28,3 +28,17 @@ export function getOrCreateDeviceId(): string {
     return randomId();
   }
 }
+
+/**
+ * Drop the local device id after REMOVE/logout.
+ * `le_device_bindings` stays until superadmin Reactivate email — the next
+ * getOrCreateDeviceId() looks like a new device and gets DEVICE_MISMATCH.
+ */
+export function invalidateLocalDeviceId(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DEVICE_STORAGE_KEY);
+  } catch {
+    // ignore quota / private-mode failures
+  }
+}

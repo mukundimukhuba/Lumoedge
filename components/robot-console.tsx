@@ -39,7 +39,7 @@ import {
   type ScanDirection,
 } from "@/lib/chart-scan";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
-import { getOrCreateDeviceId } from "@/lib/device-id";
+import { getOrCreateDeviceId, invalidateLocalDeviceId } from "@/lib/device-id";
 import {
   remoteClaimDevice,
   remoteDismissTrade,
@@ -73,7 +73,11 @@ const ACTIONS: {
   { id: "start", label: "START", hint: "Engine armed — awaiting host key." },
   { id: "symbols", label: "SYMBOLS" },
   { id: "scan", label: "SCAN" },
-  { id: "remove", label: "REMOVE", hint: "Start over — back to access cover." },
+  {
+    id: "remove",
+    label: "REMOVE",
+    hint: "Log out — local access cleared. Superadmin must Reactivate email to unlock again.",
+  },
 ];
 
 const ALLOW_SYMBOLS: {
@@ -2829,6 +2833,9 @@ export function RobotConsole() {
     setPendingTrade(null);
     setStatus(null);
     clearAccessSession();
+    // Invalidate local device id so this browser can no longer match
+    // le_device_bindings. Binding stays until superadmin Reactivate email.
+    invalidateLocalDeviceId();
     // AppEntry swaps back to the access cover on this same URL (PWA standalone-safe).
   }
 

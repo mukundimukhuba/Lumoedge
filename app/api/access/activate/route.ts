@@ -107,7 +107,7 @@ export async function POST(request: Request) {
           ok: false,
           error: claim.error,
           message:
-            "This email is already bound to another device. Access denied.",
+            "This email is locked to a device. Ask a superadmin to Reactivate email before you can access Lumoedge again.",
         },
         { status: 403 },
       );

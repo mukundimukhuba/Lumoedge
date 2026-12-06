@@ -46,7 +46,7 @@ export async function POST(request: Request) {
           error: result.error,
           message:
             result.error === "DEVICE_MISMATCH"
-              ? "This email is already bound to another device. Access denied."
+              ? "This email is locked to a device. Ask a superadmin to Reactivate email before you can access Lumoedge again."
               : "Invalid device id.",
         },
         { status: 403 },
