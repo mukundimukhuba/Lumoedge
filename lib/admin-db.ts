@@ -10,6 +10,10 @@ import type {
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
+import {
+  assertEaImageStoreable,
+  clipEaImageForAdminList,
+} from "@/lib/ea-image";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sanitizeUpstreamError } from "@/lib/with-timeout";
 
@@ -108,23 +112,24 @@ function mapSubscriber(row: SubscriberRow): Subscriber {
   };
 }
 
-/** Oversized data-URLs wedge PostgREST and hang mobile Safari on /admin boot. */
-const MAX_EA_IMAGE_DATA_URL_CHARS = 250_000;
-
-function sanitizeEaImageDataUrl(value: string | null): string | null {
-  if (!value) return null;
-  if (value.length > MAX_EA_IMAGE_DATA_URL_CHARS) return null;
-  return value;
-}
-
+/** Full EA row for activate / single-EA reads — never silently drop mentor images. */
 function mapEa(row: EaRow): ManagedEa {
   return {
     id: row.id,
     name: row.name,
-    imageDataUrl: sanitizeEaImageDataUrl(row.image_data_url),
+    imageDataUrl: row.image_data_url,
     symbols: row.symbols ?? [],
     updatedAt: row.updated_at,
     mentorId: row.mentor_id ?? null,
+  };
+}
+
+/** Admin bulk payload: clip huge data-URLs so /admin boot stays mobile-safe. */
+function mapEaForAdminList(row: EaRow): ManagedEa {
+  const ea = mapEa(row);
+  return {
+    ...ea,
+    imageDataUrl: clipEaImageForAdminList(ea.imageDataUrl),
   };
 }
 
@@ -235,7 +240,8 @@ export async function fetchAdminState(
   return {
     mentors: ((mentors.data ?? []) as MentorRow[]).map(mapMentor),
     subscribers: ((subscribers.data ?? []) as SubscriberRow[]).map(mapSubscriber),
-    eas: ((eas.data ?? []) as EaRow[]).map(mapEa),
+    // Clip oversized images in bulk admin state only — activate uses mapEa/full.
+    eas: ((eas.data ?? []) as EaRow[]).map(mapEaForAdminList),
     licenseKeys: ((licenseKeys.data ?? []) as LicenseRow[]).map(mapLicense),
     brokerConnections: ((brokerConnections.data ?? []) as BrokerRow[]).map(mapBroker),
     tradePushes: ((tradePushes.data ?? []) as TradeRow[]).map(mapTrade),
@@ -267,10 +273,22 @@ export async function persistAdminState(
     approved_at: s.approvedAt,
     mentor_id: s.mentorId,
   }));
+  // Preserve mentor images when admin list clipped them to null in GET state.
+  const priorRows = ((await supabase
+    .from("le_eas")
+    .select("id, image_data_url")).data ?? []) as {
+    id: string;
+    image_data_url: string | null;
+  }[];
+  const priorImages = new Map(
+    priorRows.map((row) => [row.id, row.image_data_url] as const),
+  );
   const eaRows = state.eas.map((ea) => ({
     id: ea.id,
     name: ea.name,
-    image_data_url: sanitizeEaImageDataUrl(ea.imageDataUrl),
+    image_data_url: assertEaImageStoreable(
+      ea.imageDataUrl ?? priorImages.get(ea.id) ?? null,
+    ),
     symbols: ea.symbols,
     updated_at: ea.updatedAt,
     mentor_id: ea.mentorId,
@@ -411,10 +429,15 @@ async function upsertEaRows(
 /** Persist one EA permanently (no full-state prune). */
 export async function upsertManagedEaDb(ea: ManagedEa): Promise<ManagedEa> {
   const supabase = createAdminClient();
+  const existing = await findEaByIdDb(ea.id);
+  // If Manage EAs form had a clipped-null preview, keep the stored mentor image.
+  const imageDataUrl = assertEaImageStoreable(
+    ea.imageDataUrl ?? existing?.imageDataUrl ?? null,
+  );
   const row = {
     id: ea.id,
     name: ea.name.trim(),
-    image_data_url: sanitizeEaImageDataUrl(ea.imageDataUrl),
+    image_data_url: imageDataUrl,
     symbols: ea.symbols,
     updated_at: ea.updatedAt || new Date().toISOString(),
     mentor_id: ea.mentorId,

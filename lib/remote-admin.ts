@@ -146,6 +146,38 @@ export async function remoteUpsertEa(
   }
 }
 
+/** Full EA including image_data_url (admin list may clip oversized images). */
+export async function remoteAdminFindEa(
+  eaId: string,
+): Promise<{ ok: boolean; ea?: ManagedEa | null; error?: string }> {
+  try {
+    const response = await fetch(
+      `/api/admin/eas?id=${encodeURIComponent(eaId)}`,
+      {
+        cache: "no-store",
+        headers: adminAuthHeaders(),
+      },
+    );
+    const payload = await parseJson<{
+      ok: boolean;
+      ea?: ManagedEa | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, ea: payload.ea ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
 export async function remoteClaimDevice(input: {
   email: string;
   deviceId: string;
