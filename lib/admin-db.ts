@@ -949,6 +949,33 @@ export async function updateMentorStatusDb(input: {
   return { mentor, subscriber: mapSubscriber(subscriberRow) };
 }
 
+/** One-click Mentors: approve every pending cover/mentor signup (mirrors Subscription). */
+export async function approveAllPendingMentorsDb(): Promise<{
+  approved: number;
+  mentors: Mentor[];
+  subscribers: Subscriber[];
+}> {
+  const supabase = createAdminClient();
+  const { data: rows, error } = await supabase
+    .from("le_mentors")
+    .select("id")
+    .eq("status", "pending");
+  throwIfError(error, "list pending mentors");
+  const ids = ((rows ?? []) as { id: string }[]).map((row) => row.id);
+  if (ids.length === 0) {
+    return { approved: 0, mentors: [], subscribers: [] };
+  }
+
+  const mentors: Mentor[] = [];
+  const subscribers: Subscriber[] = [];
+  for (const id of ids) {
+    const result = await updateMentorStatusDb({ id, status: "approved" });
+    mentors.push(result.mentor);
+    if (result.subscriber) subscribers.push(result.subscriber);
+  }
+  return { approved: mentors.length, mentors, subscribers };
+}
+
 export async function updateSubscriberStatusDb(input: {
   id: string;
   status: Subscriber["status"];

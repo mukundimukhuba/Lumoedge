@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/admin-auth";
-import { updateMentorStatusDb } from "@/lib/admin-db";
+import {
+  approveAllPendingMentorsDb,
+  updateMentorStatusDb,
+} from "@/lib/admin-db";
 import type { MentorStatus } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
@@ -19,10 +22,20 @@ export async function PATCH(request: Request) {
     const body = (await request.json()) as {
       id?: string;
       status?: MentorStatus;
+      approveAll?: boolean;
     };
+    if (body.approveAll === true) {
+      const result = await approveAllPendingMentorsDb();
+      return NextResponse.json({
+        ok: true,
+        approved: result.approved,
+        mentors: result.mentors,
+        subscribers: result.subscribers,
+      });
+    }
     if (!body.id || !body.status || !STATUSES.includes(body.status)) {
       return NextResponse.json(
-        { ok: false, error: "id + status required" },
+        { ok: false, error: "id + status required (or approveAll: true)" },
         { status: 400 },
       );
     }

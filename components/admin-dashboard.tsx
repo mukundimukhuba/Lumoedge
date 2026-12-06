@@ -33,6 +33,7 @@ import {
 import { compressEaImageFile } from "@/lib/ea-image";
 import {
   remoteAdminFindEa,
+  remoteApproveAllPendingMentors,
   remoteClearSubscribers,
   remoteDeleteSubscriber,
   remoteForgotPassword,
@@ -355,10 +356,12 @@ function matchesQuery(query: string, ...parts: Array<string | null | undefined>)
 function MentorsPanel({
   state,
   onStatus,
+  onApproveAll,
   busy,
 }: {
   state: AdminState;
   onStatus: (id: string, status: MentorStatus) => void;
+  onApproveAll: () => void;
   busy: boolean;
 }) {
   const [filter, setFilter] = useState<MentorStatus | "all">("all");
@@ -390,9 +393,28 @@ function MentorsPanel({
           className="w-full rounded-xl border border-line bg-ink-elevated px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
         />
       </label>
-      <p className="mt-4 text-sm font-semibold text-edge">
-        {pendingCount} pending · {state.mentors.length} total
-      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <p className="text-sm font-semibold text-edge">
+          {pendingCount} pending · {state.mentors.length} total
+        </p>
+        <button
+          type="button"
+          disabled={busy || pendingCount === 0}
+          onClick={() => {
+            if (
+              !window.confirm(
+                `Approve all ${pendingCount} pending cover/mentor signup${pendingCount === 1 ? "" : "s"}?`,
+              )
+            ) {
+              return;
+            }
+            onApproveAll();
+          }}
+          className="rounded-full border border-edge/50 px-3 py-1.5 text-[0.65rem] font-semibold tracking-[0.1em] text-edge uppercase disabled:opacity-35"
+        >
+          Approve all
+        </button>
+      </div>
       <div className="mt-4 flex flex-wrap gap-2">
         {(["all", "pending", "approved", "declined"] as const).map((tab) => (
           <button
@@ -2104,6 +2126,52 @@ export function AdminDashboard() {
                           return [...next, result.subscriber!];
                         })()
                       : current.subscribers,
+                  }));
+                })();
+              }}
+              onApproveAll={() => {
+                setMentorBusy(true);
+                setSaveError(null);
+                void (async () => {
+                  const result = await remoteApproveAllPendingMentors();
+                  setMentorBusy(false);
+                  if (!result.ok) {
+                    setSaveError(
+                      result.error ?? "Could not approve pending mentors",
+                    );
+                    return;
+                  }
+                  const approvedMentors = result.mentors ?? [];
+                  const approvedSubscribers = result.subscribers ?? [];
+                  const mentorById = new Map(
+                    approvedMentors.map((mentor) => [mentor.id, mentor]),
+                  );
+                  const subscriberByKey = new Map(
+                    approvedSubscribers.map((subscriber) => [
+                      subscriber.id,
+                      subscriber,
+                    ]),
+                  );
+                  const approvedEmails = new Set(
+                    approvedSubscribers.map((subscriber) =>
+                      normalizeEmail(subscriber.email),
+                    ),
+                  );
+                  patchLocalAdmin((current) => ({
+                    ...current,
+                    mentors: current.mentors.map(
+                      (mentor) => mentorById.get(mentor.id) ?? mentor,
+                    ),
+                    subscribers: (() => {
+                      const kept = current.subscribers.filter(
+                        (subscriber) =>
+                          !subscriberByKey.has(subscriber.id) &&
+                          !approvedEmails.has(
+                            normalizeEmail(subscriber.email),
+                          ),
+                      );
+                      return [...kept, ...approvedSubscribers];
+                    })(),
                   }));
                 })();
               }}

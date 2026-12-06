@@ -410,6 +410,46 @@ export async function remoteUpdateMentorStatus(input: {
   }
 }
 
+export async function remoteApproveAllPendingMentors(): Promise<{
+  ok: boolean;
+  approved?: number;
+  mentors?: Mentor[];
+  subscribers?: Subscriber[];
+  error?: string;
+}> {
+  try {
+    const response = await fetch("/api/admin/mentors", {
+      method: "PATCH",
+      headers: adminAuthHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ approveAll: true }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      approved?: number;
+      mentors?: Mentor[];
+      subscribers?: Subscriber[];
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return {
+      ok: true,
+      approved: payload.approved ?? 0,
+      mentors: payload.mentors ?? [],
+      subscribers: payload.subscribers ?? [],
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
 export async function remoteUpsertAccessRequest(input: {
   name: string;
   email: string;
