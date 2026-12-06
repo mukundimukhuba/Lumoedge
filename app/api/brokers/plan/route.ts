@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { orderSymbolCandidates, type ScanDirection } from "@/lib/chart-scan";
 import {
-  computeDailyTradeLevels,
-  mt5DailyTimeframe,
+  computeTradeLevels,
+  mt5LevelsTimeframe,
   type Mt5DailyBar,
 } from "@/lib/mt5-levels";
 import { mt5Get } from "@/lib/mt5-rest";
@@ -152,21 +152,34 @@ export async function POST(request: Request) {
   }
 
   const from = new Date().toISOString().replace(/\.\d{3}Z$/, "");
-  const history = await mt5Get(
+  const timeframe = mt5LevelsTimeframe();
+  let history = await mt5Get(
     `/PriceHistoryEx?id=${encodeURIComponent(token)}` +
       `&symbol=${encodeURIComponent(symbol)}` +
       `&from=${encodeURIComponent(from)}` +
-      `&numBars=5` +
-      `&timeFrame=${encodeURIComponent(String(mt5DailyTimeframe()))}`,
+      `&numBars=40` +
+      `&timeFrame=${encodeURIComponent(String(timeframe))}`,
     pinned,
     30_000,
   );
-  if (!history.ok || !Array.isArray(history.raw) || history.raw.length === 0) {
+  if (!history.ok || !Array.isArray(history.raw) || history.raw.length < 8) {
+    const today = await mt5Get(
+      `/PriceHistoryToday?id=${encodeURIComponent(token)}` +
+        `&symbol=${encodeURIComponent(symbol)}` +
+        `&timeFrame=${encodeURIComponent(String(timeframe))}`,
+      pinned,
+      20_000,
+    );
+    if (today.ok && Array.isArray(today.raw) && today.raw.length >= 8) {
+      history = today;
+    }
+  }
+  if (!history.ok || !Array.isArray(history.raw) || history.raw.length < 3) {
     return NextResponse.json(
       {
         ok: false,
         error: history.ok
-          ? "PriceHistoryEx returned no daily bars."
+          ? "PriceHistoryEx returned too few M15 bars for ATR/structure levels."
           : history.error,
         code: history.ok ? "HISTORY_EMPTY" : history.code,
       },
@@ -186,7 +199,7 @@ export async function POST(request: Request) {
     if (Number.isFinite(parsed)) digits = parsed;
   }
 
-  const levels = computeDailyTradeLevels({
+  const levels = computeTradeLevels({
     symbol,
     direction,
     entry,
@@ -195,7 +208,10 @@ export async function POST(request: Request) {
   });
   if (!levels) {
     return NextResponse.json(
-      { ok: false, error: "Could not compute SL/TP levels from daily bars." },
+      {
+        ok: false,
+        error: "Could not compute ATR/structure SL/TP levels from M15 bars.",
+      },
       { status: 502 },
     );
   }
@@ -203,7 +219,8 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     source: pinned,
-    method: "PriceHistoryEx",
+    method: "atr-structure",
+    timeframe,
     account: account.raw,
     quote: quote.raw,
     requestedSymbol: symbolRaw,

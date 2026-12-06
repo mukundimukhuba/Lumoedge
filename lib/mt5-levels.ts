@@ -21,16 +21,26 @@ export type TradeLevels = {
   tp2: number;
   tp3: number;
   risk: number;
-  rewardRatio: "1:3";
+  /** Reward multiples for TP1 / TP2 / TP3 vs risk. */
+  rewardRatio: "1 / 1.5 / 2";
+  atr: number;
   digits: number;
   barTime: string | null;
   source: "PriceHistoryEx";
+  method: "atr-structure";
 };
 
-const D1_MINUTES = 1440;
+/** M15 — preferred structure/ATR timeframe (tight risk, not daily extremes). */
+export const LEVELS_TIMEFRAME_M15 = 15;
+/** Kept for callers that still reference the old helper name. */
+export const D1_MINUTES = 1440;
 
 export function mt5DailyTimeframe(): number {
   return D1_MINUTES;
+}
+
+export function mt5LevelsTimeframe(): number {
+  return LEVELS_TIMEFRAME_M15;
 }
 
 function barHigh(bar: Mt5DailyBar): number | null {
@@ -43,16 +53,58 @@ function barLow(bar: Mt5DailyBar): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+function barClose(bar: Mt5DailyBar): number | null {
+  const value = Number(bar.closePrice ?? bar.close);
+  return Number.isFinite(value) ? value : null;
+}
+
 function roundPrice(value: number, digits: number): number {
   const factor = 10 ** Math.max(0, Math.min(8, digits));
   return Math.round(value * factor) / factor;
 }
 
 /**
- * SL from recent daily structure → entry → TP1/TP2/TP3 at 1R / 2R / 3R (1:3).
- * Buy SL under recent daily lows; sell SL above recent daily highs.
+ * Wilder-style ATR from OHLC bars (uses true range).
+ * Falls back to average high-low range when history is short.
  */
-export function computeDailyTradeLevels(input: {
+export function averageTrueRange(
+  bars: Mt5DailyBar[],
+  period = 14,
+): number | null {
+  if (!Array.isArray(bars) || bars.length < 2) return null;
+  const trs: number[] = [];
+  for (let i = 1; i < bars.length; i += 1) {
+    const high = barHigh(bars[i]!);
+    const low = barLow(bars[i]!);
+    const prevClose = barClose(bars[i - 1]!);
+    if (high === null || low === null || prevClose === null) continue;
+    const tr = Math.max(
+      high - low,
+      Math.abs(high - prevClose),
+      Math.abs(low - prevClose),
+    );
+    if (Number.isFinite(tr) && tr > 0) trs.push(tr);
+  }
+  if (trs.length === 0) return null;
+  const window = trs.slice(-Math.max(2, Math.min(period, trs.length)));
+  const sum = window.reduce((acc, value) => acc + value, 0);
+  const atr = sum / window.length;
+  return Number.isFinite(atr) && atr > 0 ? atr : null;
+}
+
+/** Soft cap so a single stop cannot span a huge % of price (account blow-up guard). */
+function maxRiskFraction(entry: number): number {
+  if (entry >= 1000) return 0.004; // gold / indices-ish → 0.4%
+  if (entry >= 100) return 0.006;
+  if (entry >= 10) return 0.008;
+  return 0.012; // FX majors → ~1.2%
+}
+
+/**
+ * Realistic SL from recent M15 structure + ATR, then TP1/TP2/TP3 at 1R / 1.5R / 2R.
+ * Prefer tight risk — never expand to daily extremes.
+ */
+export function computeTradeLevels(input: {
   symbol: string;
   direction: ScanDirection;
   entry: number;
@@ -61,7 +113,7 @@ export function computeDailyTradeLevels(input: {
 }): TradeLevels | null {
   const entry = Number(input.entry);
   if (!Number.isFinite(entry) || entry <= 0) return null;
-  if (!Array.isArray(input.bars) || input.bars.length === 0) return null;
+  if (!Array.isArray(input.bars) || input.bars.length < 3) return null;
 
   const digits =
     typeof input.digits === "number" && Number.isFinite(input.digits)
@@ -69,9 +121,14 @@ export function computeDailyTradeLevels(input: {
       : guessDigits(entry);
 
   const point = 10 ** -digits;
+  const atr = averageTrueRange(input.bars, 14);
+  if (atr === null) return null;
+
+  // Recent structure window (last ~8 bars) — local swing, not full daily range.
+  const structure = input.bars.slice(-Math.min(8, input.bars.length));
   const highs: number[] = [];
   const lows: number[] = [];
-  for (const bar of input.bars) {
+  for (const bar of structure) {
     const high = barHigh(bar);
     const low = barLow(bar);
     if (high !== null) highs.push(high);
@@ -79,33 +136,55 @@ export function computeDailyTradeLevels(input: {
   }
   if (highs.length === 0 || lows.length === 0) return null;
 
-  const recentHigh = Math.max(...highs);
-  const recentLow = Math.min(...lows);
-  const range = Math.max(recentHigh - recentLow, point * 50);
+  const swingHigh = Math.max(...highs);
+  const swingLow = Math.min(...lows);
+  const buffer = Math.max(atr * 0.15, point * 5);
+
+  // ATR band for a tight stop (about 1 ATR beyond entry as outer bound).
+  const atrStop =
+    input.direction === "buy" ? entry - atr * 1.0 : entry + atr * 1.0;
 
   let stopLoss: number;
   if (input.direction === "buy") {
-    stopLoss = recentLow - point * 10;
-    // Keep risk meaningful vs daily range (at least ~25% of range).
-    const minRisk = range * 0.25;
-    if (entry - stopLoss < minRisk) stopLoss = entry - minRisk;
-    if (stopLoss >= entry) stopLoss = entry - Math.max(range * 0.35, point * 50);
+    const structureStop = swingLow - buffer;
+    // Take the tighter of structure vs ATR (closer to entry = less risk).
+    stopLoss = Math.max(structureStop, atrStop);
+    if (stopLoss >= entry) stopLoss = entry - Math.max(atr * 0.6, point * 10);
   } else {
-    stopLoss = recentHigh + point * 10;
-    const minRisk = range * 0.25;
-    if (stopLoss - entry < minRisk) stopLoss = entry + minRisk;
-    if (stopLoss <= entry) stopLoss = entry + Math.max(range * 0.35, point * 50);
+    const structureStop = swingHigh + buffer;
+    stopLoss = Math.min(structureStop, atrStop);
+    if (stopLoss <= entry) stopLoss = entry + Math.max(atr * 0.6, point * 10);
   }
 
-  const risk = Math.abs(entry - stopLoss);
+  let risk = Math.abs(entry - stopLoss);
   if (!Number.isFinite(risk) || risk <= 0) return null;
 
+  // Floor: avoid microscopic stops that brokers reject / noise-stop.
+  const minRisk = Math.max(atr * 0.35, point * 10);
+  if (risk < minRisk) {
+    risk = minRisk;
+    stopLoss =
+      input.direction === "buy" ? entry - risk : entry + risk;
+  }
+
+  // Ceiling: never let SL span more than the soft price % cap or 1.25 ATR.
+  const maxRisk = Math.min(
+    atr * 1.25,
+    entry * maxRiskFraction(entry),
+  );
+  if (risk > maxRisk) {
+    risk = maxRisk;
+    stopLoss =
+      input.direction === "buy" ? entry - risk : entry + risk;
+  }
+
+  // Modest targets — 1R / 1.5R / 2R (not 1:3 daily extremes).
   const tp1 =
     input.direction === "buy" ? entry + risk * 1 : entry - risk * 1;
   const tp2 =
-    input.direction === "buy" ? entry + risk * 2 : entry - risk * 2;
+    input.direction === "buy" ? entry + risk * 1.5 : entry - risk * 1.5;
   const tp3 =
-    input.direction === "buy" ? entry + risk * 3 : entry - risk * 3;
+    input.direction === "buy" ? entry + risk * 2 : entry - risk * 2;
 
   const last = input.bars[input.bars.length - 1];
   return {
@@ -117,11 +196,24 @@ export function computeDailyTradeLevels(input: {
     tp2: roundPrice(tp2, digits),
     tp3: roundPrice(tp3, digits),
     risk: roundPrice(risk, digits),
-    rewardRatio: "1:3",
+    rewardRatio: "1 / 1.5 / 2",
+    atr: roundPrice(atr, digits),
     digits,
     barTime: typeof last?.time === "string" ? last.time : null,
     source: "PriceHistoryEx",
+    method: "atr-structure",
   };
+}
+
+/** @deprecated Use computeTradeLevels — kept so older imports keep typechecking. */
+export function computeDailyTradeLevels(input: {
+  symbol: string;
+  direction: ScanDirection;
+  entry: number;
+  bars: Mt5DailyBar[];
+  digits?: number;
+}): TradeLevels | null {
+  return computeTradeLevels(input);
 }
 
 export function takeProfitForIndex(
