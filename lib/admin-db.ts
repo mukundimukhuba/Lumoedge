@@ -108,11 +108,20 @@ function mapSubscriber(row: SubscriberRow): Subscriber {
   };
 }
 
+/** Oversized data-URLs wedge PostgREST and hang mobile Safari on /admin boot. */
+const MAX_EA_IMAGE_DATA_URL_CHARS = 250_000;
+
+function sanitizeEaImageDataUrl(value: string | null): string | null {
+  if (!value) return null;
+  if (value.length > MAX_EA_IMAGE_DATA_URL_CHARS) return null;
+  return value;
+}
+
 function mapEa(row: EaRow): ManagedEa {
   return {
     id: row.id,
     name: row.name,
-    imageDataUrl: row.image_data_url,
+    imageDataUrl: sanitizeEaImageDataUrl(row.image_data_url),
     symbols: row.symbols ?? [],
     updatedAt: row.updated_at,
     mentorId: row.mentor_id ?? null,
@@ -261,7 +270,7 @@ export async function persistAdminState(
   const eaRows = state.eas.map((ea) => ({
     id: ea.id,
     name: ea.name,
-    image_data_url: ea.imageDataUrl,
+    image_data_url: sanitizeEaImageDataUrl(ea.imageDataUrl),
     symbols: ea.symbols,
     updated_at: ea.updatedAt,
     mentor_id: ea.mentorId,
@@ -405,7 +414,7 @@ export async function upsertManagedEaDb(ea: ManagedEa): Promise<ManagedEa> {
   const row = {
     id: ea.id,
     name: ea.name.trim(),
-    image_data_url: ea.imageDataUrl,
+    image_data_url: sanitizeEaImageDataUrl(ea.imageDataUrl),
     symbols: ea.symbols,
     updated_at: ea.updatedAt || new Date().toISOString(),
     mentor_id: ea.mentorId,

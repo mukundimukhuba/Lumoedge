@@ -7,6 +7,12 @@ import {
 } from "@/lib/admin-scope";
 import type { AdminState } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
+import {
+  sanitizeUpstreamError,
+  withTimeout,
+} from "@/lib/with-timeout";
+
+export const maxDuration = 20;
 
 export async function GET(request: Request) {
   if (!isAdminConfigured()) {
@@ -18,7 +24,7 @@ export async function GET(request: Request) {
   const auth = resolveAdminActor(request);
   if (!auth.ok) return auth.response;
   try {
-    const full = await fetchAdminState();
+    const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
     const state =
       auth.actor.role === "mentor" && auth.actor.mentorId
         ? scopeAdminStateForMentor(full, auth.actor.mentorId)
@@ -30,10 +36,12 @@ export async function GET(request: Request) {
       session: auth.actor,
     });
   } catch (error) {
+    const raw =
+      error instanceof Error ? error.message : "Failed to load admin";
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Failed to load admin",
+        error: sanitizeUpstreamError(raw, "Admin state timed out or failed"),
       },
       { status: 500 },
     );
@@ -59,7 +67,11 @@ export async function PUT(request: Request) {
     }
 
     if (auth.actor.role === "superadmin") {
-      const state = await persistAdminState(body.state);
+      const state = await withTimeout(
+        persistAdminState(body.state),
+        15_000,
+        "Admin save",
+      );
       return NextResponse.json({
         ok: true,
         backend: "supabase",
@@ -75,7 +87,7 @@ export async function PUT(request: Request) {
       );
     }
 
-    const full = await fetchAdminState();
+    const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
     let merged: AdminState;
     try {
       merged = mergeMentorScopedState({
@@ -94,7 +106,11 @@ export async function PUT(request: Request) {
       throw error;
     }
 
-    const saved = await persistAdminState(merged);
+    const saved = await withTimeout(
+      persistAdminState(merged),
+      15_000,
+      "Admin save",
+    );
     const state = scopeAdminStateForMentor(saved, auth.actor.mentorId);
     return NextResponse.json({
       ok: true,
@@ -103,10 +119,12 @@ export async function PUT(request: Request) {
       session: auth.actor,
     });
   } catch (error) {
+    const raw =
+      error instanceof Error ? error.message : "Failed to save admin";
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Failed to save admin",
+        error: sanitizeUpstreamError(raw, "Admin save timed out or failed"),
       },
       { status: 500 },
     );

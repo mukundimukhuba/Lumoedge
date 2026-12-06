@@ -101,11 +101,20 @@ function authErrorMessage(error: string | undefined) {
   if (error === "UNAUTHORIZED" || error === "FORBIDDEN") {
     return "Admin session rejected. Sign in again.";
   }
+  if (
+    error &&
+    (/timed out/i.test(error) || /abort/i.test(error) || error === "AbortError")
+  ) {
+    return "Admin load timed out. Sign in again.";
+  }
   return (
     error ??
     "Could not load admin state from Supabase. Local fallback is disabled."
   );
 }
+
+/** Hard ceiling so Loading admin… / Checking portal session… never sticks forever. */
+const ADMIN_BOOT_FAILSAFE_MS = 18_000;
 
 function useAdminState(unlocked: boolean) {
   const [state, setState] = useState<AdminState | null>(null);
@@ -1708,6 +1717,7 @@ export function AdminDashboard() {
         setSessionProbe("idle");
         return;
       }
+      // Stale/corrupt leadmin.v1 or timed-out state load → Portal login.
       clearAdminSecret();
       setUnlocked(false);
       setUnlockError(authErrorMessage(remote.error));
@@ -1728,6 +1738,19 @@ export function AdminDashboard() {
       setSessionProbe("idle");
     }
   }, [authError, unlocked]);
+
+  // Fail-safe: never leave Checking… / Loading admin… if a fetch stalls
+  // without AbortSignal support (older WebViews) or hydration never flips.
+  useEffect(() => {
+    if (sessionProbe !== "checking" && !(unlocked && !hydrated)) return;
+    const timer = window.setTimeout(() => {
+      clearAdminSecret();
+      setUnlocked(false);
+      setSessionProbe("idle");
+      setUnlockError("Admin load timed out. Sign in again.");
+    }, ADMIN_BOOT_FAILSAFE_MS);
+    return () => window.clearTimeout(timer);
+  }, [sessionProbe, unlocked, hydrated]);
 
   useEffect(() => {
     const allowed = NAV.filter((item) => item.roles.includes(role)).some(

@@ -16,6 +16,8 @@ export type BackendMode = "supabase" | "local" | "unknown";
 
 /** Portal auth must fail fast — never leave CREATING… / SIGNING IN… forever. */
 const AUTH_FETCH_MS = 15_000;
+/** Admin state boot must never leave Loading admin… forever (mobile Safari). */
+const ADMIN_STATE_FETCH_MS = 15_000;
 
 async function parseJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
@@ -37,10 +39,14 @@ export async function remoteLoadAdminState(): Promise<{
   unauthorized?: boolean;
 }> {
   try {
-    const response = await fetch("/api/admin/state", {
-      cache: "no-store",
-      headers: adminAuthHeaders(),
-    });
+    const response = await fetchWithTimeout(
+      "/api/admin/state",
+      {
+        cache: "no-store",
+        headers: adminAuthHeaders(),
+      },
+      ADMIN_STATE_FETCH_MS,
+    );
     const payload = await parseJson<{
       ok: boolean;
       backend?: BackendMode;
@@ -69,7 +75,9 @@ export async function remoteLoadAdminState(): Promise<{
     return {
       ok: false,
       backend: "unknown",
-      error: error instanceof Error ? error.message : "Network error",
+      error: authAbortMessage(error),
+      // Treat abort/timeout as auth failure so UI falls back to Portal login.
+      unauthorized: error instanceof Error && error.name === "AbortError",
     };
   }
 }
