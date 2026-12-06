@@ -33,6 +33,14 @@ import {
 
 type Step = "cover" | "waiting" | "license";
 
+/** Capepulse checkout — ACCESS LUMOEDGE APP opens this for payment before pending approve. */
+export const CAPEPULSE_PAYMENT_URL = "https://capepaulse.lovable.app/";
+
+function openCapepulsePayment() {
+  if (typeof window === "undefined") return;
+  window.open(CAPEPULSE_PAYMENT_URL, "_blank", "noopener,noreferrer");
+}
+
 export function AccessCover() {
   const router = useRouter();
   const [step, setStep] = useState<Step>("cover");
@@ -244,6 +252,17 @@ export function AccessCover() {
       eaSnapshot: null,
       activatedAt: null,
     });
+
+    // Prefer Capepulse payment → pending signup (never auto-approve on this CTA).
+    // Skip checkout only when Subscription is already approved.
+    const existing = await remoteFindSubscriber(trimmedEmail);
+    const alreadyApproved =
+      existing.ok && existing.subscriber?.status === "approved";
+
+    if (!alreadyApproved) {
+      openCapepulsePayment();
+    }
+
     const remote = await remoteUpsertAccessRequest({
       name: trimmedName,
       email: trimmedEmail,
@@ -259,6 +278,7 @@ export function AccessCover() {
       await goToLicense(trimmedEmail);
       return;
     }
+    // Upsert keeps/creates pending (or declined until Reactivate) — never auto-approves.
     setStep("waiting");
   }
 
@@ -577,14 +597,27 @@ function WaitingStep({
             </>
           ) : (
             <>
-              Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Your request for{" "}
-              <span className="text-ivory">{email}</span> is pending. An admin
-              must approve you under Subscription before you can enter a license
+              Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Finish payment on
+              Capepulse if you haven’t yet, then return here. Your request for{" "}
+              <span className="text-ivory">{email}</span> stays{" "}
+              <span className="text-ivory">pending</span> until a superadmin
+              approves you under Subscription — then you can enter a license
               key. This page advances automatically when approved.
             </>
           )}
         </p>
       </div>
+
+      {!declined ? (
+        <a
+          href={CAPEPULSE_PAYMENT_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="console-cta mt-8 w-full rounded-full px-5 py-4 text-center text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+        >
+          Open Capepulse payment
+        </a>
+      ) : null}
 
       <div className="mt-10 border border-line bg-ink-elevated px-4 py-4 text-left">
         <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
@@ -599,8 +632,8 @@ function WaitingStep({
         </p>
         {!declined ? (
           <p className="mt-2 text-xs leading-relaxed text-fog">
-            Keep this tab open, or return anytime — we’ll pick up when you’re
-            approved.
+            Keep this tab open after Capepulse, or return anytime — we’ll pick
+            up when you’re approved.
           </p>
         ) : null}
       </div>

@@ -36,7 +36,7 @@ Deploy secrets already expected by Actions: `VERCEL_TOKEN`, `VERCEL_PROJECT_ID`,
 | --- | --- |
 | `/` | Brand landing + CTA |
 | `/waitlist` | Waitlist capture (Supabase `waitlist` table) |
-| `/sign-in` | Access cover (name/email → license key → activate EA) |
+| `/sign-in` | Access cover (name/email → Capepulse payment → pending approve → license → EA) |
 | `/app` | Robot console (first-screen host UI) |
 
 ## Notes
