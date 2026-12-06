@@ -313,12 +313,18 @@ export function AccessCover() {
       );
       return;
     }
-    const ea =
+    let ea =
       activated.ea ??
       options.eaHint ??
       (await remoteFindEa(activated.key.eaId)) ??
       findEaById(activated.key.eaId) ??
       null;
+    // Listed license rows strip imageDataUrl — always prefer a full EA fetch
+    // so Open Console gets the mentor-uploaded hero, not the build default.
+    if (ea && !ea.imageDataUrl) {
+      const full = await remoteFindEa(activated.key.eaId);
+      if (full) ea = full;
+    }
     if (!ea) {
       setError("That license’s EA is missing from admin Manage EAs.");
       return;

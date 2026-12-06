@@ -19,6 +19,7 @@ import {
   getActivatedEaSnapshot,
   loadAccessSession,
   normalizeEmail,
+  saveAccessSession,
   subscribeAccessStore,
 } from "@/lib/access-store";
 import {
@@ -43,6 +44,7 @@ import {
   remoteClaimDevice,
   remoteDismissTrade,
   remoteFetchCalendar,
+  remoteFindEa,
   remoteFindMentor,
   remoteFindSubscriber,
   remoteKeyByCode,
@@ -2718,6 +2720,34 @@ export function RobotConsole() {
 
   // Without an activated EA, AppEntry unmounts this console and shows the cover
   // on the same URL — do not router-navigate (that opens Safari chrome in iOS PWA).
+
+  // Sync mentor-uploaded EA image + name from Supabase so Open Console hero
+  // matches the activated license (not a stale snapshot / build-default robot).
+  useEffect(() => {
+    if (!sessionReady) return;
+    const session = loadAccessSession();
+    if (!session.activatedAt || !session.eaId) return;
+    let cancelled = false;
+    void (async () => {
+      const remote = await remoteFindEa(session.eaId!);
+      if (cancelled || !remote) return;
+      const snap = session.eaSnapshot;
+      const changed =
+        !snap ||
+        snap.id !== remote.id ||
+        snap.name !== remote.name ||
+        snap.imageDataUrl !== remote.imageDataUrl;
+      if (!changed) return;
+      saveAccessSession({
+        ...session,
+        eaId: remote.id,
+        eaSnapshot: remote,
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionReady]);
 
   // Re-check approval + license against Supabase — localStorage alone must not grant console.
   useEffect(() => {

@@ -8,6 +8,51 @@ import {
 import type { ManagedEa } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
+/** Full EA (including image) for Manage EAs edit — list state may clip images. */
+export async function GET(request: Request) {
+  if (!isAdminConfigured()) {
+    return NextResponse.json(
+      { ok: false, error: "SUPABASE_NOT_CONFIGURED" },
+      { status: 503 },
+    );
+  }
+  const auth = resolveAdminActor(request);
+  if (!auth.ok) return auth.response;
+
+  const id = new URL(request.url).searchParams.get("id")?.trim() ?? "";
+  if (!id) {
+    return NextResponse.json(
+      { ok: false, error: "id required" },
+      { status: 400 },
+    );
+  }
+
+  try {
+    const ea = await findEaByIdDb(id);
+    if (!ea) {
+      return NextResponse.json({ ok: true, ea: null });
+    }
+    if (
+      auth.actor.role === "mentor" &&
+      ea.mentorId !== auth.actor.mentorId
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "FORBIDDEN_EA" },
+        { status: 403 },
+      );
+    }
+    return NextResponse.json({ ok: true, ea });
+  } catch (error) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: error instanceof Error ? error.message : "EA lookup failed",
+      },
+      { status: 500 },
+    );
+  }
+}
+
 export async function PUT(request: Request) {
   if (!isAdminConfigured()) {
     return NextResponse.json(

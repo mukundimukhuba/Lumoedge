@@ -30,7 +30,9 @@ import {
   type MentorStatus,
   type SubscriberStatus,
 } from "@/lib/admin-store";
+import { compressEaImageFile } from "@/lib/ea-image";
 import {
+  remoteAdminFindEa,
   remoteClearSubscribers,
   remoteDeleteSubscriber,
   remoteForgotPassword,
@@ -709,16 +711,28 @@ function ManageEasPanel({
     setImageDataUrl(ea.imageDataUrl);
     setSymbols(ea.symbols);
     setError(null);
+    // Admin list may clip oversized images — reload full row for the form.
+    if (!ea.imageDataUrl) {
+      void remoteAdminFindEa(ea.id).then((result) => {
+        if (result.ok && result.ea?.imageDataUrl) {
+          setImageDataUrl(result.ea.imageDataUrl);
+        }
+      });
+    }
   }
 
   function onImage(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setImageDataUrl(typeof reader.result === "string" ? reader.result : null);
-    };
-    reader.readAsDataURL(file);
+    void (async () => {
+      try {
+        const compressed = await compressEaImageFile(file);
+        setImageDataUrl(compressed);
+        setError(null);
+      } catch {
+        setError("Could not process EA image. Try a smaller JPG/PNG.");
+      }
+    })();
   }
 
   function toggleSymbol(symbol: string) {
