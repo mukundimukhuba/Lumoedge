@@ -107,7 +107,7 @@ const NAV: NavItem[] = [
 
 function authErrorMessage(error: string | undefined) {
   if (error === "ADMIN_API_SECRET_NOT_CONFIGURED") {
-    return "ADMIN_API_SECRET is not set on the host yet (≥16 chars on Vercel).";
+    return "Admin access is not configured on this host yet. Ask the operator to finish setup.";
   }
   if (error === "MENTOR_PENDING") {
     return "Your Mentors registration is still pending approval.";
@@ -126,7 +126,7 @@ function authErrorMessage(error: string | undefined) {
   }
   return (
     error ??
-    "Could not load admin state from Supabase. Local fallback is disabled."
+    "Could not load admin state. Local fallback is disabled."
   );
 }
 
@@ -310,7 +310,6 @@ function DashboardPanel({
       </h1>
       <p className="mt-2 text-sm text-fog">
         {isMentor ? "Your license keys and EAs" : "Admin overview"}
-        {backend === "supabase" ? " · Supabase" : ""}
       </p>
       <div
         className={`mt-6 grid gap-3 ${isMentor ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}
@@ -528,7 +527,7 @@ function SubscriptionPanel({
       </h1>
       <p className="mt-2 text-sm text-fog">
         People requesting or holding app access — approve, decline, remove, or
-        reactivate. Status writes go to Supabase (`le_subscribers`).
+        reactivate.
       </p>
       <label className="mt-5 block">
         <span className="sr-only">Search subscriptions</span>
@@ -696,9 +695,8 @@ function ReactivateEmailPanel({
         Reactivate email
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Paste a user email to clear the one-device lock (`le_device_bindings`) so
-        they can Activate EA on a new device. Does not change subscription or
-        license keys.
+        Paste a user email to clear the one-device lock so they can Activate EA
+        on a new device. Does not change subscription or license keys.
       </p>
       <form
         className="mt-6 max-w-lg space-y-4 border border-line bg-ink-elevated px-4 py-5"
@@ -920,7 +918,7 @@ function ManageEasPanel({
     const ok = await onSave(draft, mode);
     setSaving(false);
     if (!ok) {
-      setError("Could not save EA to Supabase. Try again.");
+      setError("Could not save EA. Try again.");
       return;
     }
     setEditingId(null);
@@ -937,7 +935,7 @@ function ManageEasPanel({
           <p className="mt-2 text-sm text-fog">
             {actor.role === "mentor"
               ? "Your robots only — name, image, symbols. Other mentors stay hidden."
-              : "Create robots — name, image, symbols. Saved permanently in Supabase and stay synced with license keys."}
+              : "Create robots — name, image, symbols. Saved permanently and kept in sync with license keys."}
           </p>
         </div>
         <button
@@ -2031,9 +2029,16 @@ export function AdminDashboard() {
               ? "Your Mentors registration is still pending approval."
               : payload.error === "MENTOR_DECLINED"
                 ? "Your Mentors registration was declined."
-                : payload.hint
-                  ? `${payload.error ?? "Unlock failed"} — ${payload.hint}`
-                  : payload.error ?? `HTTP ${response.status}`,
+              : payload.error === "ADMIN_API_SECRET_NOT_CONFIGURED"
+                ? authErrorMessage(payload.error)
+                : payload.hint &&
+                    !/ADMIN_API_SECRET|SUPABASE|le_[a-z0-9_]+|142\.93/i.test(
+                      payload.hint,
+                    )
+                  ? payload.hint
+                  : authErrorMessage(payload.error) ||
+                    payload.error ||
+                    `HTTP ${response.status}`,
         );
         setUnlockBusy(false);
         return;
@@ -2211,7 +2216,7 @@ export function AdminDashboard() {
 
           {saveError ? (
             <p className="mb-4 rounded-xl border border-signal/40 bg-signal/10 px-3 py-2 text-sm text-signal">
-              Supabase save issue: {saveError}
+              Save issue: {saveError}
             </p>
           ) : null}
           {nav === "dashboard" ? (

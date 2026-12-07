@@ -50,7 +50,7 @@ export function resolveAdminActor(request: Request): AdminAuthResult {
         {
           ok: false,
           error: "ADMIN_API_SECRET_NOT_CONFIGURED",
-          hint: "Set ADMIN_API_SECRET (≥16 chars) on the host. Portal login uses email/password; the secret only signs admin sessions.",
+          hint: "Admin access is not configured on this host yet.",
         },
         { status: 503 },
       ),

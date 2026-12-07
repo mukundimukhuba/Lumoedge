@@ -51,7 +51,7 @@ export async function GET(request: Request) {
         error:
           opened.code === "RECONNECT"
             ? "MT5 session expired or invalid. Reconnect the broker under metatrader."
-            : opened.error || "OpenedOrders failed.",
+            : opened.error || "Could not load open trades.",
         code: opened.code,
         detail: opened.error,
       },

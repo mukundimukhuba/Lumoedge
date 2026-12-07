@@ -111,7 +111,7 @@ async function visionScan(
           return {
             error:
               detail ||
-              "OpenAI Vision unavailable (quota/billing). OCR fallback will be used.",
+              "Cloud chart reading unavailable. On-device OCR fallback will be used.",
             code: "OPENAI_RATE_LIMIT",
           };
         }

@@ -183,8 +183,18 @@ function mapSettings(row: SettingsRow | null): AdminSettings {
   return {
     selfHostUrl: row?.self_host_url ?? "",
     selfHostNotes: row?.self_host_notes ?? "",
-    consoleNotice: row?.console_notice ?? "Preview admin · Supabase",
+    consoleNotice: scrubPublicConsoleNotice(row?.console_notice),
   };
+}
+
+/** Drop legacy notices that leaked backend names into the console UI. */
+function scrubPublicConsoleNotice(value: string | null | undefined) {
+  const raw = (value ?? "").trim();
+  if (!raw) return "";
+  if (/supabase|le_[a-z0-9_]+|142\.93\.|MT5_API|OpenedOrders/i.test(raw)) {
+    return "";
+  }
+  return raw;
 }
 
 function throwIfError(error: { message: string } | null, context: string) {

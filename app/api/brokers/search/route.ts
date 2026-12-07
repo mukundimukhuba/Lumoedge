@@ -53,7 +53,8 @@ export async function GET(request: Request) {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Search failed";
-      errors.push(`${base}: ${message}`);
+      // Never echo bridge hosts/IPs into client-facing detail.
+      errors.push(message.replace(/https?:\/\/[^\s:]+/gi, "upstream"));
     }
   }
 
@@ -61,8 +62,8 @@ export async function GET(request: Request) {
     {
       ok: false,
       error: "Broker search unreachable",
-      detail: errors,
-      hint: "Set MT5_API_BASE to a live MT5 REST host (default http://142.93.68.250).",
+      detail: errors.slice(0, 3),
+      hint: "Broker search is temporarily unavailable. Try again shortly.",
     },
     { status: 502 },
   );

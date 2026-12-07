@@ -1073,7 +1073,7 @@ function ScanPanel({
           );
         } else if (visionCode === "OPENAI_RATE_LIMIT") {
           setFormError(
-            "OpenAI Vision quota/billing unavailable — used on-device OCR for this scan.",
+            "Cloud chart reading unavailable — used on-device OCR for this scan.",
           );
         }
       } else {
@@ -1182,16 +1182,20 @@ function ScanPanel({
           detail?: string | string[];
         };
         if (!response.ok || !payload.ok) {
-          const detailText = Array.isArray(payload.detail)
+          const detailRaw = Array.isArray(payload.detail)
             ? payload.detail.join(" · ")
             : payload.detail;
+          const detailText =
+            typeof detailRaw === "string"
+              ? detailRaw.replace(/https?:\/\/[^\s)·]+/gi, "upstream")
+              : detailRaw;
           lastError =
             payload.code === "RECONNECT"
               ? payload.error ||
                 "MT5 session invalid — reconnect under metatrader."
               : payload.error ||
                 detailText ||
-                "OrderSend failed on MT5 bridge";
+                "OrderSend failed on the trading connection";
           break;
         }
         opened += 1;
@@ -1226,8 +1230,8 @@ function ScanPanel({
       ]);
       return opened > 0;
     } catch {
-      const detail = `Could not reach MT5 bridge for OrderSend. · ${comment}`;
-      setFormError("Could not reach MT5 bridge for OrderSend.");
+      const detail = `Could not reach the trading connection for OrderSend. · ${comment}`;
+      setFormError("Could not reach the trading connection for OrderSend.");
       persistHistory([
         {
           id: `scan_${Date.now()}`,
@@ -1966,7 +1970,7 @@ function MetatraderPanel({
       onBrokerConnected?.(next);
       setAccountPassword("");
     } catch {
-      setFormError("Could not reach the MT5 bridge. Try again.");
+      setFormError("Could not reach the trading connection. Try again.");
     } finally {
       setConnecting(false);
     }
@@ -2013,7 +2017,7 @@ function MetatraderPanel({
               ? `Connected · ${connected.server}`
               : searchSource
                 ? "Live search ready"
-                : "Bridge standby"}
+                : "Search ready"}
           </p>
 
           {connected ? (
@@ -2837,7 +2841,7 @@ function TradesSyncPanel({
         </button>
 
         <p className="text-[0.62rem] font-semibold tracking-[0.2em] text-mist uppercase">
-          MT5 sync
+          Account sync
         </p>
         <h2
           id="trades-sync-heading"
@@ -2847,7 +2851,7 @@ function TradesSyncPanel({
         </h2>
         <p className="mt-2 font-mono text-[0.72rem] text-mist">
           {syncing
-            ? "Syncing OpenedOrders…"
+            ? "Syncing open trades…"
             : `${openCount} open · floating ${profitLabel}`}
         </p>
         {error ? (
@@ -2861,7 +2865,7 @@ function TradesSyncPanel({
             Open positions
           </p>
           {positions.length === 0 && !syncing ? (
-            <p className="mt-2 text-xs text-fog">No open MT5 positions.</p>
+            <p className="mt-2 text-xs text-fog">No open positions.</p>
           ) : (
             <ul className="mt-2 max-h-44 space-y-2 overflow-y-auto">
               {positions.map((row) => (
@@ -3253,11 +3257,11 @@ export function RobotConsole() {
     const result = await fetchMt5Positions();
     setTradesSyncing(false);
     if (!result.ok) {
-      setTradesSyncError(result.error || "MT5 sync failed.");
+      setTradesSyncError(result.error || "Trade sync failed.");
       if (options?.openPanel) {
         setTradesPanelOpen(true);
         setEaLog([
-          "MT5 positions sync failed.",
+          "Positions sync failed.",
           result.error || "Reconnect under metatrader.",
         ]);
       }
@@ -3272,13 +3276,13 @@ export function RobotConsole() {
     mergeMt5HistoryIntoEngine(result.history);
 
     const lines = [
-      `Trades running: ${result.openCount} (MT5 OpenedOrders).`,
+      `Trades running: ${result.openCount}.`,
       result.openCount > 0
         ? `Floating P/L ${result.openProfit >= 0 ? "+" : ""}${result.openProfit.toFixed(2)}.`
         : "No open positions on this account.",
       result.history.length > 0
         ? `History today: ${result.history.length} closed.`
-        : "History today empty — OrderHistory synced.",
+        : "History today empty.",
     ];
     if (result.positions[0]) {
       lines.splice(1, 0, formatPositionLine(result.positions[0]));
@@ -3289,8 +3293,8 @@ export function RobotConsole() {
       setTradesPanelOpen(true);
       setStatus(
         result.openCount > 0
-          ? `${result.openCount} live MT5 position${result.openCount === 1 ? "" : "s"}.`
-          : "No open MT5 positions.",
+          ? `${result.openCount} live position${result.openCount === 1 ? "" : "s"}.`
+          : "No open positions.",
       );
     }
     return result;
@@ -3321,7 +3325,7 @@ export function RobotConsole() {
     setEaMenuOpen(false);
     setEaLog([
       "Auto Trade Engine armed.",
-      "Syncing live MT5 OpenedOrders…",
+      "Syncing live open trades…",
       "Tap the bubble for Script / trades running / Stop EA.",
     ]);
     void syncLiveTrades();
@@ -3349,8 +3353,8 @@ export function RobotConsole() {
     setEaLog([
       "EA stopped.",
       tradesRunning > 0
-        ? `MT5 still shows ${tradesRunning} open — reconnect START to resync.`
-        : "No open MT5 positions at stop.",
+        ? `Account still shows ${tradesRunning} open — reconnect START to resync.`
+        : "No open positions at stop.",
     ]);
     setStatus("EA stopped.");
   }
@@ -3638,7 +3642,7 @@ export function RobotConsole() {
           onClose={() => setAutoEngineOpen(false)}
           onOpened={(count) => {
             setEaLog([
-              `Auto Trade opened ${count} — resyncing MT5…`,
+              `Auto Trade opened ${count} — resyncing trades…`,
               "Tap bubble → trades running for live tickets.",
             ]);
             void syncLiveTrades();

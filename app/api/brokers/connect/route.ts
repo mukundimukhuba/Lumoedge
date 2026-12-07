@@ -101,7 +101,10 @@ async function raceConnectEx(
     const softErrors: ConnectFailure[] = [];
 
     if (bases.length === 0) {
-      resolve({ ok: false, error: "No MT5_API_BASE configured." });
+      resolve({
+        ok: false,
+        error: "Trading connection is not available right now.",
+      });
       return;
     }
 
@@ -125,7 +128,7 @@ async function raceConnectEx(
           resolve(
             softErrors[0] ?? {
               ok: false,
-              error: "Could not authenticate with the MT5 bridge.",
+              error: "Could not authenticate with the trading connection.",
             },
           );
         }
@@ -228,7 +231,7 @@ export async function POST(request: Request) {
         });
       }
       errors.push(
-        `${base}/Connect ${endpoint.host}:${endpoint.port}: ${result.error}`,
+        `Connect ${endpoint.host}:${endpoint.port}: ${result.error}`,
       );
       if (isAuthRejection(result)) {
         return NextResponse.json(
@@ -246,9 +249,9 @@ export async function POST(request: Request) {
   return NextResponse.json(
     {
       ok: false,
-      error: "Could not authenticate with the MT5 bridge.",
+      error: "Could not authenticate with the trading connection.",
       detail: errors.slice(0, 6),
-      hint: "Check login/password/server, or MT5_API_BASE connectivity.",
+      hint: "Check login, password, and server, then try Connect again.",
     },
     { status: 502 },
   );

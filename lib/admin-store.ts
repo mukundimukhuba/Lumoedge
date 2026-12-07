@@ -248,7 +248,7 @@ export function seedAdminState(): AdminState {
     settings: {
       selfHostUrl: "",
       selfHostNotes: "",
-      consoleNotice: "Preview admin · Supabase (local fallback)",
+      consoleNotice: "",
     },
   };
 }

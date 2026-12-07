@@ -23,7 +23,7 @@ export function WaitlistForm({ configured }: { configured: boolean }) {
     if (!configured) {
       setStatus("error");
       setMessage(
-        "Supabase is not configured yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, then create a waitlist table.",
+        "Waitlist signup is not available yet. Try again later.",
       );
       return;
     }

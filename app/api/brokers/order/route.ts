@@ -221,7 +221,7 @@ export async function POST(request: Request) {
           operation,
         });
       }
-      errors.push(`${base} ${symbol}: ${result.error}`);
+      errors.push(`${symbol}: ${result.error}`);
       if (isMt5TokenError(result.error)) {
         sawTokenError = true;
       } else {
@@ -246,7 +246,7 @@ export async function POST(request: Request) {
   return NextResponse.json(
     {
       ok: false,
-      error: "OrderSend failed on MT5 bridge.",
+      error: "OrderSend failed on the trading connection.",
       detail: errors.slice(0, 6),
       code: "ORDERSEND_FAILED",
     },

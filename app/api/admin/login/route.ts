@@ -56,14 +56,14 @@ export async function POST(request: Request) {
     return jsonError(
       "ADMIN_API_SECRET_NOT_CONFIGURED",
       503,
-      "Set ADMIN_API_SECRET (≥16 chars) so admin sessions can be signed.",
+      "Admin access is not configured on this host yet.",
     );
   }
   if (!getSuperadminEmail()) {
     return jsonError(
       "SUPERADMIN_EMAIL_NOT_CONFIGURED",
       503,
-      "Set SUPERADMIN_EMAIL on the host.",
+      "Admin access is not configured on this host yet.",
     );
   }
 

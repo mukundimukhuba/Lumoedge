@@ -50,7 +50,7 @@ export async function mt5Get(
           const row = raw as { code?: unknown; message?: unknown };
           if (typeof row.code === "string" && row.message) {
             const message = String(row.message);
-            softErrors.push(`${base}: ${message}`);
+            softErrors.push(message);
             if (!isMt5TokenError(message)) tokenDeadEverywhere = false;
             continue;
           }
@@ -61,8 +61,8 @@ export async function mt5Get(
       const message =
         raw && typeof raw === "object" && "message" in raw
           ? String((raw as { message?: unknown }).message ?? text.slice(0, 240))
-          : text.slice(0, 240) || `MT5 HTTP ${response.status}`;
-      softErrors.push(`${base}: ${message}`);
+          : text.slice(0, 240) || `Trading connection HTTP ${response.status}`;
+      softErrors.push(message);
       if (!isMt5TokenError(message)) tokenDeadEverywhere = false;
       if (response.status === 201) {
         const code =
@@ -78,11 +78,11 @@ export async function mt5Get(
       tokenDeadEverywhere = false;
       const message =
         error instanceof Error && error.name === "AbortError"
-          ? "MT5 request timed out"
+          ? "Trading connection timed out"
           : error instanceof Error
             ? error.message
-            : "MT5 request failed";
-      softErrors.push(`${base}: ${message}`);
+            : "Trading connection failed";
+      softErrors.push(message);
     } finally {
       clearTimeout(timer);
     }
@@ -90,7 +90,7 @@ export async function mt5Get(
 
   return {
     ok: false,
-    error: softErrors[0] || "MT5 bridge unreachable",
+    error: softErrors[0] || "Trading connection unreachable",
     code: tokenDeadEverywhere ? "RECONNECT" : "MT5_FAILED",
     source: preferredBase || bases[0] || "",
   };
