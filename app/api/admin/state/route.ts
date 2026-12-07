@@ -31,7 +31,8 @@ export async function GET(request: Request) {
         { status: 401 },
       );
     }
-    const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
+    // Slim EA select (no image_data_url) — keep tight so /admin never hangs.
+    const full = await withTimeout(fetchAdminState(), 12_000, "Admin state");
     const state =
       auth.actor.role === "mentor"
         ? scopeAdminStateForMentor(full, auth.actor.mentorId as string)
@@ -95,7 +96,8 @@ export async function PUT(request: Request) {
     }
 
     const mentorId = auth.actor.mentorId;
-    const full = await withTimeout(fetchAdminState(), 15_000, "Admin state");
+    // Slim EA select (no image_data_url) — keep tight so /admin never hangs.
+    const full = await withTimeout(fetchAdminState(), 12_000, "Admin state");
     let merged: AdminState;
     try {
       merged = mergeMentorScopedState({

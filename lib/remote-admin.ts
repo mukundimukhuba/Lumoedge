@@ -16,8 +16,12 @@ export type BackendMode = "supabase" | "local" | "unknown";
 
 /** Portal auth must fail fast — never leave CREATING… / SIGNING IN… forever. */
 const AUTH_FETCH_MS = 15_000;
+/** Lightweight session probe (Auth-first, no AdminState). */
+const ADMIN_SESSION_FETCH_MS = 8_000;
 /** Admin state boot must never leave Loading admin… forever (mobile Safari). */
-const ADMIN_STATE_FETCH_MS = 15_000;
+const ADMIN_STATE_FETCH_MS = 12_000;
+/** One retry after a short pause when state load times out / flakes. */
+const ADMIN_STATE_RETRY_MS = 400;
 
 async function parseJson<T>(response: Response): Promise<T> {
   return (await response.json()) as T;
@@ -30,7 +34,62 @@ function authAbortMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Network error";
 }
 
-export async function remoteLoadAdminState(): Promise<{
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** Auth-first: verify signed session without loading AdminState. */
+export async function remoteProbeAdminSession(): Promise<{
+  ok: boolean;
+  backend: BackendMode;
+  session?: AdminActor;
+  error?: string;
+  unauthorized?: boolean;
+}> {
+  try {
+    const response = await fetchWithTimeout(
+      "/api/admin/session",
+      {
+        cache: "no-store",
+        headers: adminAuthHeaders(),
+      },
+      ADMIN_SESSION_FETCH_MS,
+    );
+    const payload = await parseJson<{
+      ok: boolean;
+      backend?: BackendMode;
+      session?: AdminActor;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.session) {
+      return {
+        ok: false,
+        backend: payload.backend ?? "unknown",
+        error: payload.error ?? `HTTP ${response.status}`,
+        unauthorized:
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 503,
+      };
+    }
+    return {
+      ok: true,
+      backend: "supabase",
+      session: payload.session,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      backend: "unknown",
+      error: authAbortMessage(error),
+      unauthorized: error instanceof Error && error.name === "AbortError",
+    };
+  }
+}
+
+async function loadAdminStateOnce(): Promise<{
   ok: boolean;
   backend: BackendMode;
   state?: AdminState;
@@ -80,6 +139,39 @@ export async function remoteLoadAdminState(): Promise<{
       unauthorized: error instanceof Error && error.name === "AbortError",
     };
   }
+}
+
+function shouldRetryAdminStateLoad(result: {
+  ok: boolean;
+  error?: string;
+  unauthorized?: boolean;
+}) {
+  if (result.ok) return false;
+  const error = result.error ?? "";
+  // Never retry definitive auth / config failures.
+  if (
+    /UNAUTHORIZED|FORBIDDEN|ADMIN_API_SECRET|SUPABASE_NOT_CONFIGURED|MENTOR_/i.test(
+      error,
+    )
+  ) {
+    return false;
+  }
+  // Retry timeout / abort / transient network once.
+  return /timed out|abort|network|HTTP 5\d\d|failed/i.test(error) || !error;
+}
+
+export async function remoteLoadAdminState(): Promise<{
+  ok: boolean;
+  backend: BackendMode;
+  state?: AdminState;
+  session?: AdminActor;
+  error?: string;
+  unauthorized?: boolean;
+}> {
+  const first = await loadAdminStateOnce();
+  if (first.ok || !shouldRetryAdminStateLoad(first)) return first;
+  await sleep(ADMIN_STATE_RETRY_MS);
+  return loadAdminStateOnce();
 }
 
 export async function remoteSaveAdminState(

@@ -204,6 +204,12 @@ function throwIfError(error: { message: string } | null, context: string) {
   );
 }
 
+/** Bulk /admin boot must never select image_data_url — 20+ mentor
+ *  data-URLs (~2MB+) wedge PostgREST and leave mobile on Loading admin….
+ *  Full images stay on findEaByIdDb / activate / Manage EAs edit. */
+const EA_ADMIN_LIST_COLUMNS =
+  "id, name, symbols, updated_at, mentor_id" as const;
+
 export async function fetchAdminState(
   client?: SupabaseClient,
 ): Promise<AdminState> {
@@ -221,7 +227,10 @@ export async function fetchAdminState(
   ] = await Promise.all([
     supabase.from("le_mentors").select("*").order("registered_at", { ascending: false }),
     supabase.from("le_subscribers").select("*").order("approved_at", { ascending: false }),
-    supabase.from("le_eas").select("*").order("updated_at", { ascending: false }),
+    supabase
+      .from("le_eas")
+      .select(EA_ADMIN_LIST_COLUMNS)
+      .order("updated_at", { ascending: false }),
     supabase.from("le_license_keys").select("*").order("created_at", { ascending: false }),
     supabase
       .from("le_broker_connections")
@@ -250,8 +259,10 @@ export async function fetchAdminState(
   return {
     mentors: ((mentors.data ?? []) as MentorRow[]).map(mapMentor),
     subscribers: ((subscribers.data ?? []) as SubscriberRow[]).map(mapSubscriber),
-    // Clip oversized images in bulk admin state only — activate uses mapEa/full.
-    eas: ((eas.data ?? []) as EaRow[]).map(mapEaForAdminList),
+    // No image blobs in bulk state — mapEaForAdminList keeps imageDataUrl null.
+    eas: ((eas.data ?? []) as EaRow[]).map((row) =>
+      mapEaForAdminList({ ...row, image_data_url: null }),
+    ),
     licenseKeys: ((licenseKeys.data ?? []) as LicenseRow[]).map(mapLicense),
     brokerConnections: ((brokerConnections.data ?? []) as BrokerRow[]).map(mapBroker),
     tradePushes: ((tradePushes.data ?? []) as TradeRow[]).map(mapTrade),
@@ -283,26 +294,9 @@ export async function persistAdminState(
     approved_at: s.approvedAt,
     mentor_id: s.mentorId,
   }));
-  // Preserve mentor images when admin list clipped them to null in GET state.
-  const priorRows = ((await supabase
-    .from("le_eas")
-    .select("id, image_data_url")).data ?? []) as {
-    id: string;
-    image_data_url: string | null;
-  }[];
-  const priorImages = new Map(
-    priorRows.map((row) => [row.id, row.image_data_url] as const),
-  );
-  const eaRows = state.eas.map((ea) => ({
-    id: ea.id,
-    name: ea.name,
-    image_data_url: assertEaImageStoreable(
-      ea.imageDataUrl ?? priorImages.get(ea.id) ?? null,
-    ),
-    symbols: ea.symbols,
-    updated_at: ea.updatedAt,
-    mentor_id: ea.mentorId,
-  }));
+  // EAs persist only via upsertManagedEaDb / Manage EAs — never from bulk
+  // AdminState PUT (bulk GET omits image_data_url; upserting here would
+  // either wipe mentor images or re-pull every blob and wedge PostgREST).
   const licenseRows = state.licenseKeys.map((key) => ({
     id: key.id,
     code: key.code.trim().toUpperCase(),
@@ -405,9 +399,6 @@ export async function persistAdminState(
   results.forEach((result, index) => {
     throwIfError(result.error, `upsert batch ${index}`);
   });
-
-  // Upsert EAs separately so a missing mentor_id column can fall back safely.
-  await upsertEaRows(supabase, eaRows);
 
   return fetchAdminState(supabase);
 }

@@ -1,10 +1,10 @@
 /**
  * Mentor EA images are stored as data-URLs on le_eas.image_data_url.
- * PR #18 capped them at 250KB by silently nulling — that made Open Console
- * fall back to the build-default robot while the EA name still synced.
  *
- * Compress on upload so admin bulk state stays light, and keep a higher
- * store ceiling so activate/console can still deliver the mentor image.
+ * Bulk /api/admin/state must NOT select image_data_url at all — clipping
+ * after fetch still transfers megabytes and wedges PostgREST / mobile boot.
+ * Compress on Manage EAs upload; keep a higher store ceiling so activate /
+ * Open Console / single-EA admin reads can still deliver the mentor image.
  */
 
 /** Soft target after client compress (keeps /api/admin/state snappy). */

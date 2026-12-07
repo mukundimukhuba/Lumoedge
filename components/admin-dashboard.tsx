@@ -45,6 +45,7 @@ import {
   remoteDeleteSubscriber,
   remoteForgotPassword,
   remoteLoadAdminState,
+  remoteProbeAdminSession,
   remoteReactivateEmail,
   remoteSaveAdminState,
   remoteSignUp,
@@ -130,8 +131,10 @@ function authErrorMessage(error: string | undefined) {
   );
 }
 
-/** Hard ceiling so Loading admin… / Checking portal session… never sticks forever. */
-const ADMIN_BOOT_FAILSAFE_MS = 18_000;
+/** Hard ceiling so Loading admin… / Checking portal session… never sticks forever.
+ *  Auth probe is ≤8s; state load ≤12s (+ one short retry). Keep headroom below
+ *  mobile Safari silent-kill / user patience without unbounded spinner. */
+const ADMIN_BOOT_FAILSAFE_MS = 16_000;
 
 function useAdminState(unlocked: boolean) {
   const [state, setState] = useState<AdminState | null>(null);
@@ -840,7 +843,7 @@ function ManageEasPanel({
     setImageDataUrl(ea.imageDataUrl);
     setSymbols(ea.symbols);
     setError(null);
-    // Admin list may clip oversized images — reload full row for the form.
+    // Bulk admin state omits image blobs — reload full row for the form.
     if (!ea.imageDataUrl) {
       void remoteAdminFindEa(ea.id).then((result) => {
         if (result.ok && result.ea?.imageDataUrl) {
@@ -1936,24 +1939,21 @@ export function AdminDashboard() {
       return;
     }
 
+    // Auth-first: verify session only. AdminState loads once via useAdminState
+    // after unlock — never double-fetch the bulk payload during Checking….
     setSessionProbe("checking");
     void (async () => {
-      const remote = await remoteLoadAdminState();
+      const remote = await remoteProbeAdminSession();
       if (cancelled) return;
-      if (remote.ok && remote.state) {
-        if (remote.session) {
-          saveAdminProfile(remote.session);
-          setSession(remote.session);
-        } else {
-          const profile = loadAdminProfile();
-          if (profile) setSession(profile);
-        }
+      if (remote.ok && remote.session) {
+        saveAdminProfile(remote.session);
+        setSession(remote.session);
         setUnlockError(null);
         setUnlocked(true);
         setSessionProbe("idle");
         return;
       }
-      // Stale/corrupt leadmin.v1 or timed-out state load → Portal login.
+      // Stale/corrupt leadmin.v1 or timed-out probe → Portal login.
       clearAdminSecret();
       setUnlocked(false);
       setUnlockError(authErrorMessage(remote.error));
