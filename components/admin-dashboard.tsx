@@ -25,6 +25,7 @@ import {
 } from "@/lib/admin-scope";
 import {
   EA_SYMBOL_OPTIONS,
+  latestApprovedSubscriber,
   newCalendarEvent,
   newEa,
   newLicenseKey,
@@ -1918,6 +1919,11 @@ export function AdminDashboard() {
     role === "mentor" && session?.name?.trim()
       ? session.name.trim()
       : "Admin";
+  // Superadmin-only strip — mentors must not see latest approved email.
+  const latestApproved =
+    role === "superadmin" && state
+      ? latestApprovedSubscriber(state.subscribers)
+      : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -2121,6 +2127,23 @@ export function AdminDashboard() {
               ✕
             </button>
           </div>
+          {role === "superadmin" ? (
+            <div
+              className="mt-4 rounded-lg border border-line bg-ink-elevated px-3 py-2.5"
+              data-testid="latest-approved-bar"
+              aria-label="Latest approved subscriber"
+            >
+              <p className="text-[0.58rem] font-semibold tracking-[0.14em] text-fog uppercase">
+                Latest approved
+              </p>
+              <p
+                className="mt-1 truncate text-sm text-ivory"
+                title={latestApproved?.email ?? undefined}
+              >
+                {latestApproved?.email ?? "None yet"}
+              </p>
+            </div>
+          ) : null}
           <nav className="mt-6 space-y-1">
             {visibleNav.map((item) => {
               const soon = item.comingSoonFor?.includes(role);

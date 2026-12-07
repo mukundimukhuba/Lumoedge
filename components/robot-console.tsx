@@ -69,7 +69,6 @@ import {
   remoteDismissTrade,
   remoteFetchCalendar,
   remoteFindEa,
-  remoteFindMentor,
   remoteFindSubscriber,
   remoteKeyByCode,
   remoteMarkCalendarFlashed,
@@ -3208,10 +3207,9 @@ export function RobotConsole() {
         clearAccessSession();
         return;
       }
-      const [remote, sub, mentor, device] = await Promise.all([
+      const [remote, sub, device] = await Promise.all([
         remoteKeyByCode(code),
         remoteFindSubscriber(email),
-        remoteFindMentor(email),
         remoteClaimDevice({
           email,
           deviceId: getOrCreateDeviceId(),
@@ -3223,11 +3221,12 @@ export function RobotConsole() {
       const holder = normalizeEmail(key?.holderEmail ?? "");
       const emailOk = !holder || email === holder;
       const eaOk = !key?.eaId || key.eaId === session.eaId;
-      const approved =
-        (mentor.ok && mentor.mentor?.status === "approved") ||
-        (sub.ok && sub.subscriber?.status === "approved");
+      // Fail closed: require live le_subscribers approved — mentor status alone
+      // must not keep console open; API miss clears local activation.
+      const approved = sub.ok && sub.subscriber?.status === "approved";
       if (
         !device.ok ||
+        !sub.ok ||
         !approved ||
         !key ||
         key.status !== "active" ||

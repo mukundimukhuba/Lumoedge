@@ -22,6 +22,28 @@ export type Subscriber = {
   mentorId: string | null;
 };
 
+/** Latest approved le_subscribers row by approvedAt (ISO), else null. */
+export function latestApprovedSubscriber(
+  subscribers: Subscriber[],
+): Subscriber | null {
+  let latest: Subscriber | null = null;
+  for (const subscriber of subscribers) {
+    if (subscriber.status !== "approved") continue;
+    if (!latest) {
+      latest = subscriber;
+      continue;
+    }
+    if (
+      Date.parse(subscriber.approvedAt) > Date.parse(latest.approvedAt) ||
+      (subscriber.approvedAt === latest.approvedAt &&
+        subscriber.email.localeCompare(latest.email) > 0)
+    ) {
+      latest = subscriber;
+    }
+  }
+  return latest;
+}
+
 export type ManagedEa = {
   id: string;
   name: string;

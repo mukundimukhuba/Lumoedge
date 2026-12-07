@@ -14,8 +14,6 @@ import {
   type AccessSession,
 } from "@/lib/access-store";
 import {
-  findSubscriberByEmail,
-  upsertAccessRequest,
   type LicenseKey,
   type ManagedEa,
   type SubscriberStatus,
@@ -140,31 +138,44 @@ export function AccessCover() {
         if (session.email) {
           const remote = await remoteFindSubscriber(session.email);
           if (cancelled) return;
-          // Prefer Supabase only — do not trust localStorage for approval status.
-          const subscriber = remote.ok
-            ? remote.subscriber
-            : findSubscriberByEmail(session.email);
-          setSubscriptionStatus(subscriber?.status ?? null);
-          if (subscriber?.status === "approved") {
-            await goToLicense(session.email);
-          } else if (subscriber) {
-            setStep("waiting");
-          } else if (remote.ok) {
-            const created = await remoteUpsertAccessRequest({
-              name: session.name || "Applicant",
-              email: session.email,
-            });
-            if (!created.ok) {
-              upsertAccessRequest({
+          // Fail closed — never trust localStorage for approval / license advance.
+          if (!remote.ok) {
+            setSubscriptionStatus(null);
+            setError(
+              remote.error ??
+                "Could not verify subscription. Stay on cover until approved.",
+            );
+            setStep("cover");
+          } else {
+            const subscriber = remote.subscriber;
+            setSubscriptionStatus(subscriber?.status ?? null);
+            if (subscriber?.status === "approved") {
+              await goToLicense(session.email);
+            } else if (subscriber) {
+              setStep("waiting");
+            } else {
+              const created = await remoteUpsertAccessRequest({
                 name: session.name || "Applicant",
                 email: session.email,
               });
+              if (!created.ok || !created.subscriber) {
+                setError(
+                  created.error ??
+                    "Could not register access request. Try again.",
+                );
+                setStep("cover");
+              } else {
+                setSubscriptionStatus(created.subscriber.status);
+                setStep(
+                  created.subscriber.status === "approved"
+                    ? "license"
+                    : "waiting",
+                );
+                if (created.subscriber.status === "approved") {
+                  await goToLicense(session.email);
+                }
+              }
             }
-            setSubscriptionStatus(created.subscriber?.status ?? "pending");
-            setStep("waiting");
-          } else {
-            setStep("waiting");
-            setSubscriptionStatus("pending");
           }
         }
         if (!cancelled) setHydrated(true);
@@ -254,10 +265,18 @@ export function AccessCover() {
     });
 
     // Prefer Capepulse payment → pending signup (never auto-approve on this CTA).
-    // Skip checkout only when Subscription is already approved.
+    // Skip checkout only when Subscription is already approved remotely.
     const existing = await remoteFindSubscriber(trimmedEmail);
-    const alreadyApproved =
-      existing.ok && existing.subscriber?.status === "approved";
+    // Fail closed on status miss — do not open Capepulse / advance on local guess.
+    if (!existing.ok) {
+      setError(
+        existing.error ??
+          "Could not verify subscription status. Try again.",
+      );
+      setStep("cover");
+      return;
+    }
+    const alreadyApproved = existing.subscriber?.status === "approved";
 
     if (!alreadyApproved) {
       openCapepulsePayment();
@@ -267,12 +286,15 @@ export function AccessCover() {
       name: trimmedName,
       email: trimmedEmail,
     });
-    const subscriber =
-      remote.subscriber ??
-      upsertAccessRequest({
-        name: trimmedName,
-        email: trimmedEmail,
-      });
+    // Fail closed — never fall back to localStorage seed approval.
+    if (!remote.ok || !remote.subscriber) {
+      setError(
+        remote.error ?? "Could not register access request. Try again.",
+      );
+      setStep("cover");
+      return;
+    }
+    const subscriber = remote.subscriber;
     setSubscriptionStatus(subscriber.status);
     if (subscriber.status === "approved") {
       await goToLicense(trimmedEmail);
