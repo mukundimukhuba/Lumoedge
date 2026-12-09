@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { consumeScanQuotaDb } from "@/lib/scan-quota-db";
+import { SCAN_LIMIT_MESSAGE } from "@/lib/scan-quota";
 
 type VisionResult = {
   symbol: string;
@@ -160,7 +162,13 @@ async function visionScan(
 }
 
 export async function POST(request: Request) {
-  let body: { imageDataUrl?: string };
+  let body: {
+    imageDataUrl?: string;
+    email?: string;
+    deviceId?: string;
+    /** When true, quota was already reserved via /api/scan/quota. */
+    quotaReserved?: boolean;
+  };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -185,6 +193,50 @@ export async function POST(request: Request) {
     );
   }
 
+  const email = String(body.email || "").trim();
+  const deviceId = String(body.deviceId || "").trim();
+  let quota = null as
+    | {
+        used: number;
+        remaining: number;
+        limit: number;
+        dayKey: string;
+        timezone: string;
+      }
+    | null;
+
+  if (!body.quotaReserved) {
+    const consumed = await consumeScanQuotaDb({ email, deviceId });
+    if (!consumed.ok) {
+      const status =
+        consumed.code === "SCAN_LIMIT"
+          ? 429
+          : consumed.code === "DEVICE_MISMATCH" ||
+              consumed.code === "INVALID_DEVICE"
+            ? 403
+            : consumed.code === "MISSING_IDENTITY"
+              ? 400
+              : consumed.code === "SUPABASE_UNAVAILABLE"
+                ? 503
+                : 500;
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            consumed.code === "SCAN_LIMIT"
+              ? SCAN_LIMIT_MESSAGE
+              : consumed.error,
+          code: consumed.code,
+          message:
+            consumed.code === "SCAN_LIMIT" ? SCAN_LIMIT_MESSAGE : null,
+          ...(consumed.quota ?? {}),
+        },
+        { status },
+      );
+    }
+    quota = consumed.quota;
+  }
+
   const result = await visionScan(imageDataUrl);
   if ("error" in result) {
     const status =
@@ -199,6 +251,7 @@ export async function POST(request: Request) {
         error: result.error,
         code: result.code,
         openaiConfigured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+        ...(quota ?? {}),
       },
       { status },
     );
@@ -208,6 +261,7 @@ export async function POST(request: Request) {
     ok: true,
     ...result,
     openaiConfigured: true,
+    ...(quota ?? {}),
   });
 }
 

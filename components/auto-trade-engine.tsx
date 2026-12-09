@@ -8,11 +8,22 @@ import {
   type AllowedSymbol,
 } from "@/lib/allowed-symbols";
 import { loadActiveBrokerLink } from "@/lib/admin-store";
-import { tradeCommentForEa, type ScanDirection } from "@/lib/chart-scan";
+import {
+  loadAccessSession,
+  normalizeEmail,
+} from "@/lib/access-store";
+import {
+  consumeScanQuota,
+  fetchScanQuota,
+  tradeCommentForEa,
+  type ScanDirection,
+} from "@/lib/chart-scan";
+import { getOrCreateDeviceId } from "@/lib/device-id";
 import {
   takeProfitForIndex,
   type TradeLevels,
 } from "@/lib/mt5-levels";
+import { SCAN_LIMIT_MESSAGE } from "@/lib/scan-quota";
 
 export type AutoEnginePhase =
   | "idle"
@@ -139,6 +150,12 @@ async function postAutoScan(
   symbol: string,
   token: string,
   apiBase?: string | null,
+  opts?: {
+    email?: string;
+    deviceId?: string;
+    requireQuota?: boolean;
+    consumeQuota?: boolean;
+  },
 ): Promise<
   | AutoPassPayload
   | AutoSkipPayload
@@ -155,6 +172,10 @@ async function postAutoScan(
       symbol,
       id: token,
       apiBase: apiBase || undefined,
+      email: opts?.email,
+      deviceId: opts?.deviceId,
+      requireQuota: opts?.requireQuota === true,
+      consumeQuota: opts?.consumeQuota === true,
     }),
   });
   const payload = (await response.json()) as {
@@ -172,7 +193,16 @@ async function postAutoScan(
     reason?: string;
     error?: string;
     code?: string;
+    message?: string | null;
   };
+
+  if (payload.code === "SCAN_LIMIT" || response.status === 429) {
+    return {
+      action: "error",
+      error: payload.message || payload.error || SCAN_LIMIT_MESSAGE,
+      code: "SCAN_LIMIT",
+    };
+  }
 
   if (response.status === 401 || payload.code === "RECONNECT") {
     return {
@@ -294,6 +324,43 @@ export function AutoTradeEngineOverlay({
       return;
     }
 
+    const session = loadAccessSession();
+    const email = normalizeEmail(session.email);
+    const deviceId = getOrCreateDeviceId();
+    if (!email || !deviceId) {
+      setPhase("error");
+      setDetail("Activate your license on this device before Auto Trade.");
+      onStatus("License required for Auto Trade scans.");
+      return;
+    }
+
+    const quota = await fetchScanQuota({ email, deviceId });
+    const remaining = quota.ok
+      ? quota.quota.remaining
+      : quota.quota?.remaining;
+    if (!quota.ok && remaining === undefined) {
+      setPhase("error");
+      setDetail(quota.error || "Could not verify daily scan quota.");
+      onStatus(quota.error || "Scan quota unavailable.");
+      return;
+    }
+    if ((remaining ?? 0) <= 0) {
+      setPhase("error");
+      setDetail(SCAN_LIMIT_MESSAGE);
+      onStatus(SCAN_LIMIT_MESSAGE);
+      pushHistory({
+        id: `auto_${Date.now()}`,
+        at: new Date().toISOString(),
+        symbol: allowed[0]?.symbol || "—",
+        direction: "skip",
+        lotsize: allowed[0]?.lotsize || "0.01",
+        trades: Number(allowed[0]?.trades) || 1,
+        opened: 0,
+        detail: SCAN_LIMIT_MESSAGE,
+      });
+      return;
+    }
+
     setPhase("scanning");
     setSignal(null);
     setOpened(0);
@@ -308,6 +375,7 @@ export function AutoTradeEngineOverlay({
 
     let winner: AutoPassPayload | null = null;
     let winnerCfg: AllowedSymbol | null = null;
+    const identity = { email, deviceId };
 
     for (let i = 0; i < allowed.length; i += 1) {
       if (abortRef.current || runId !== runIdRef.current) return;
@@ -322,6 +390,7 @@ export function AutoTradeEngineOverlay({
         row.symbol,
         broker.token,
         broker.apiBase,
+        { ...identity, requireQuota: true },
       );
       if (abortRef.current || runId !== runIdRef.current) return;
 
@@ -428,6 +497,7 @@ export function AutoTradeEngineOverlay({
       winner.requestedSymbol || winner.symbol,
       freshBroker.token,
       freshBroker.apiBase,
+      { ...identity, requireQuota: true },
     );
     if (abortRef.current || runId !== runIdRef.current) return;
 
@@ -440,7 +510,11 @@ export function AutoTradeEngineOverlay({
             : "Re-gate failed — SKIP.";
       setPhase("skip");
       setDetail(reason);
-      onStatus("Re-gate SKIP — trades not opened.");
+      onStatus(
+        regate.action === "error" && regate.code === "SCAN_LIMIT"
+          ? SCAN_LIMIT_MESSAGE
+          : "Re-gate SKIP — trades not opened.",
+      );
       pushHistory({
         id: `auto_${Date.now()}`,
         at: new Date().toISOString(),
@@ -469,6 +543,29 @@ export function AutoTradeEngineOverlay({
         trades: tradeCount,
         opened: 0,
         detail: "Re-gate direction changed — not sent.",
+      });
+      return;
+    }
+
+    // Same daily scan pool as Chart Scanner — consume once before OrderSend.
+    const consumed = await consumeScanQuota(identity);
+    if (!consumed.ok) {
+      const message =
+        consumed.code === "SCAN_LIMIT"
+          ? SCAN_LIMIT_MESSAGE
+          : consumed.error || SCAN_LIMIT_MESSAGE;
+      setPhase("error");
+      setDetail(message);
+      onStatus(message);
+      pushHistory({
+        id: `auto_${Date.now()}`,
+        at: new Date().toISOString(),
+        symbol: winner.symbol,
+        direction: "skip",
+        lotsize: String(lot),
+        trades: tradeCount,
+        opened: 0,
+        detail: message,
       });
       return;
     }

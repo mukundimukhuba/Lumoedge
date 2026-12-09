@@ -11,6 +11,11 @@ import {
   type Mt5DailyBar,
 } from "@/lib/mt5-levels";
 import { mt5Get } from "@/lib/mt5-rest";
+import {
+  consumeScanQuotaDb,
+  getScanQuotaDb,
+} from "@/lib/scan-quota-db";
+import { SCAN_LIMIT_MESSAGE } from "@/lib/scan-quota";
 
 type AutoBody = {
   symbol?: string;
@@ -18,6 +23,12 @@ type AutoBody = {
   id?: string;
   token?: string;
   apiBase?: string;
+  email?: string;
+  deviceId?: string;
+  /** When true, consume one daily scan slot (OrderSend path). */
+  consumeQuota?: boolean;
+  /** When true, refuse if remaining is already 0 (probe walks). */
+  requireQuota?: boolean;
 };
 
 async function resolveSymbol(
@@ -94,6 +105,10 @@ export async function POST(request: Request) {
   const token = String(body.id ?? body.token ?? "").trim();
   const symbolRaw = String(body.symbol ?? "").trim();
   const apiBase = String(body.apiBase ?? "").trim() || null;
+  const email = String(body.email ?? "").trim();
+  const deviceId = String(body.deviceId ?? "").trim();
+  const consumeQuota = body.consumeQuota === true;
+  const requireQuota = body.requireQuota === true || consumeQuota;
 
   if (!token) {
     return NextResponse.json(
@@ -112,6 +127,87 @@ export async function POST(request: Request) {
       { ok: false, action: "skip", error: "Symbol is required.", accuracy: 0 },
       { status: 400 },
     );
+  }
+
+  let quota:
+    | {
+        used: number;
+        remaining: number;
+        limit: number;
+        dayKey: string;
+        timezone: string;
+      }
+    | undefined;
+
+  if (requireQuota) {
+    if (consumeQuota) {
+      const consumed = await consumeScanQuotaDb({ email, deviceId });
+      if (!consumed.ok) {
+        const status =
+          consumed.code === "SCAN_LIMIT"
+            ? 429
+            : consumed.code === "DEVICE_MISMATCH" ||
+                consumed.code === "INVALID_DEVICE"
+              ? 403
+              : consumed.code === "MISSING_IDENTITY"
+                ? 400
+                : 503;
+        return NextResponse.json(
+          {
+            ok: false,
+            action: "skip",
+            error:
+              consumed.code === "SCAN_LIMIT"
+                ? SCAN_LIMIT_MESSAGE
+                : consumed.error,
+            code: consumed.code,
+            message:
+              consumed.code === "SCAN_LIMIT" ? SCAN_LIMIT_MESSAGE : null,
+            accuracy: 0,
+            ...(consumed.quota ?? {}),
+          },
+          { status },
+        );
+      }
+      quota = consumed.quota;
+    } else {
+      const current = await getScanQuotaDb({ email, deviceId });
+      if (!current.ok) {
+        const status =
+          current.code === "DEVICE_MISMATCH" ||
+          current.code === "INVALID_DEVICE"
+            ? 403
+            : current.code === "MISSING_IDENTITY"
+              ? 400
+              : 503;
+        return NextResponse.json(
+          {
+            ok: false,
+            action: "skip",
+            error: current.error,
+            code: current.code,
+            accuracy: 0,
+            ...(current.quota ?? {}),
+          },
+          { status },
+        );
+      }
+      quota = current.quota;
+      if (current.quota.remaining <= 0) {
+        return NextResponse.json(
+          {
+            ok: false,
+            action: "skip",
+            error: SCAN_LIMIT_MESSAGE,
+            code: "SCAN_LIMIT",
+            message: SCAN_LIMIT_MESSAGE,
+            accuracy: 0,
+            ...current.quota,
+          },
+          { status: 429 },
+        );
+      }
+    }
   }
 
   const account = await mt5Get(
@@ -283,5 +379,6 @@ export async function POST(request: Request) {
     timeframe: AUTO_SCAN_TIMEFRAME,
     gate: AUTO_SCAN_GATE,
     method: "atr-structure",
+    ...(quota ?? {}),
   });
 }

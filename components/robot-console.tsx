@@ -43,12 +43,20 @@ import {
   TRADES_MIN,
 } from "@/lib/allowed-symbols";
 import {
+  consumeScanQuota,
+  fetchScanQuota,
   scanChartViaApi,
   scanChartWithTesseract,
   tradeCommentForEa,
   type ChartScanResult,
   type ScanDirection,
+  type ScanQuotaClient,
 } from "@/lib/chart-scan";
+import {
+  DAILY_SCAN_LIMIT,
+  SCAN_LIMIT_MESSAGE,
+  johannesburgDayKey,
+} from "@/lib/scan-quota";
 import { brokerLogoUrl } from "@/lib/mt5-brokers";
 import {
   takeProfitForIndex,
@@ -911,15 +919,6 @@ function formatLevel(value: number | null | undefined): string {
   return value.toFixed(5);
 }
 
-function johannesburgDayKey(date = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Johannesburg",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
-}
-
 function ScanPanel({
   onBack,
   eaName,
@@ -947,6 +946,8 @@ function ScanPanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [executing, setExecuting] = useState(false);
   const [executeNote, setExecuteNote] = useState<string | null>(null);
+  const [quota, setQuota] = useState<ScanQuotaClient | null>(null);
+  const [quotaLoading, setQuotaLoading] = useState(true);
   const [history, setHistory] = useState<ScanHistoryRow[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -961,10 +962,54 @@ function ScanPanel({
   });
   const autoFiredRef = useRef<string | null>(null);
 
+  const session = loadAccessSession();
+  const scanEmail = normalizeEmail(session.email);
+  const scanDeviceId =
+    typeof window !== "undefined" ? getOrCreateDeviceId() : "";
+
   const lotOk = Number(lotsize) > 0 && Number.isFinite(Number(lotsize));
   const tradesCount = Math.floor(Number(trades));
   const tradesOk = Number.isFinite(tradesCount) && tradesCount >= 1 && tradesCount <= 20;
-  const canUpload = lotOk && tradesOk;
+  const remaining =
+    quota?.remaining ??
+    Math.max(0, DAILY_SCAN_LIMIT - history.length);
+  const atLimit = remaining <= 0;
+  const canUpload = lotOk && tradesOk && !atLimit;
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadQuota() {
+      if (!scanEmail || !scanDeviceId) {
+        if (!cancelled) {
+          setQuota({
+            used: 0,
+            remaining: DAILY_SCAN_LIMIT,
+            limit: DAILY_SCAN_LIMIT,
+            dayKey: johannesburgDayKey(),
+            timezone: "Africa/Johannesburg",
+          });
+          setQuotaLoading(false);
+        }
+        return;
+      }
+      setQuotaLoading(true);
+      const result = await fetchScanQuota({
+        email: scanEmail,
+        deviceId: scanDeviceId,
+      });
+      if (cancelled) return;
+      if (result.ok) {
+        setQuota(result.quota);
+      } else if (result.quota) {
+        setQuota(result.quota);
+      }
+      setQuotaLoading(false);
+    }
+    void loadQuota();
+    return () => {
+      cancelled = true;
+    };
+  }, [scanEmail, scanDeviceId]);
 
   useEffect(() => {
     if (previewUrl) return;
@@ -1047,18 +1092,53 @@ function ScanPanel({
     setExecuteNote(null);
     setFormError(null);
     autoFiredRef.current = null;
+
+    if (!scanEmail || !scanDeviceId) {
+      setFormError("Activate your license on this device before scanning.");
+      setScanning(false);
+      return null;
+    }
+
+    const reserved = await consumeScanQuota({
+      email: scanEmail,
+      deviceId: scanDeviceId,
+    });
+    if (!reserved.ok) {
+      if (reserved.quota) setQuota(reserved.quota);
+      setFormError(
+        reserved.code === "SCAN_LIMIT"
+          ? SCAN_LIMIT_MESSAGE
+          : reserved.error || SCAN_LIMIT_MESSAGE,
+      );
+      setScanning(false);
+      return null;
+    }
+    setQuota(reserved.quota);
+
     await new Promise((resolve) => window.setTimeout(resolve, 600));
 
     let result: ScanDetection | null = null;
-    const vision = await scanChartViaApi(file).catch((error: unknown) => ({
+    const vision = await scanChartViaApi(file, {
+      email: scanEmail,
+      deviceId: scanDeviceId,
+      quotaReserved: true,
+    }).catch((error: unknown) => ({
       ok: false as const,
       error: error instanceof Error ? error.message : "Vision request failed",
     }));
     if (vision.ok) {
       result = vision.result;
+      if (vision.quota) setQuota(vision.quota);
     } else {
       const visionError =
         "error" in vision ? vision.error : "Vision unavailable";
+      const visionCode = "code" in vision ? vision.code : undefined;
+      if ("quota" in vision && vision.quota) setQuota(vision.quota);
+      if (visionCode === "SCAN_LIMIT") {
+        setFormError(SCAN_LIMIT_MESSAGE);
+        setScanning(false);
+        return null;
+      }
       const ocr = await scanChartWithTesseract(file);
       if (ocr) {
         result = {
@@ -1066,7 +1146,6 @@ function ScanPanel({
           reason: `${ocr.reason} · vision skipped`,
         };
         // Soft note only — OCR succeeded
-        const visionCode = "code" in vision ? vision.code : undefined;
         if (visionCode === "MISSING_OPENAI_API_KEY") {
           setFormError(
             "OPENAI_API_KEY missing on preview — used on-device OCR. Add the secret for Vision.",
@@ -1261,6 +1340,10 @@ function ScanPanel({
   }, [detection, scanning, autoOpenTrades]);
 
   function guardUpload(): boolean {
+    if (atLimit) {
+      setFormError(SCAN_LIMIT_MESSAGE);
+      return false;
+    }
     if (!lotOk) {
       setFormError("Enter lot size before uploading a chart.");
       return false;
@@ -1329,7 +1412,11 @@ function ScanPanel({
             />
           </svg>
         </button>
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--cta-from)_70%,transparent)] px-3 py-1 text-sm font-semibold text-ivory">
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full border border-[color-mix(in_oklab,var(--cta-from)_70%,transparent)] px-3 py-1 text-sm font-semibold text-ivory"
+          title={`Daily scans remaining · resets 00:00 Africa/Johannesburg · ${quota?.used ?? 0}/${quota?.limit ?? DAILY_SCAN_LIMIT} used`}
+          aria-label={`${remaining} scans remaining today`}
+        >
           <svg
             viewBox="0 0 24 24"
             className="h-3.5 w-3.5 text-[var(--cta-from)]"
@@ -1338,7 +1425,7 @@ function ScanPanel({
           >
             <path d="M13 2 4 14h6l-1 8 11-14h-7l1-6Z" />
           </svg>
-          {history.length || 12}
+          {quotaLoading ? "…" : remaining}
         </span>
       </header>
 
@@ -1413,6 +1500,12 @@ function ScanPanel({
           className="sr-only"
           onChange={onFileChange}
         />
+
+        {atLimit ? (
+          <p className="mt-4 text-center text-sm text-signal" role="alert">
+            {SCAN_LIMIT_MESSAGE}
+          </p>
+        ) : null}
 
         <div className="mt-4 grid grid-cols-2 gap-3">
           <button
@@ -1669,7 +1762,8 @@ function ScanPanel({
           </p>
           {history.length === 0 ? (
             <p className="mt-2 text-sm text-fog">
-              No scans yet today · clears at 00:00 Africa/Johannesburg
+              No scans yet today · {DAILY_SCAN_LIMIT}/day · clears
+              00:00 Africa/Johannesburg
             </p>
           ) : (
             <ul className="mt-2 divide-y divide-line border-y border-line">

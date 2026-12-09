@@ -137,6 +137,23 @@ create index if not exists le_device_bindings_device_idx
   on public.le_device_bindings (device_id);
 
 -- ---------------------------------------------------------------------------
+-- Daily Chart Scanner / Auto Trade scan quota (Africa/Johannesburg day)
+-- Full RPC + RLS also in supabase/daily-scan-quota.sql
+-- ---------------------------------------------------------------------------
+create table if not exists public.le_daily_scan_usage (
+  email text not null,
+  day_key text not null,
+  device_id text not null default '',
+  used_count integer not null default 0
+    check (used_count >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (email, day_key)
+);
+
+create index if not exists le_daily_scan_usage_day_idx
+  on public.le_daily_scan_usage (day_key);
+
+-- ---------------------------------------------------------------------------
 -- Admin settings (singleton)
 -- ---------------------------------------------------------------------------
 create table if not exists public.le_admin_settings (
@@ -173,6 +190,7 @@ alter table public.le_broker_connections enable row level security;
 alter table public.le_trade_pushes enable row level security;
 alter table public.le_calendar_events enable row level security;
 alter table public.le_device_bindings enable row level security;
+alter table public.le_daily_scan_usage enable row level security;
 alter table public.le_admin_settings enable row level security;
 alter table public.waitlist enable row level security;
 
@@ -187,7 +205,8 @@ begin
       and tablename in (
         'le_mentors', 'le_subscribers', 'le_eas', 'le_license_keys',
         'le_broker_connections', 'le_trade_pushes', 'le_calendar_events',
-        'le_device_bindings', 'le_admin_settings', 'waitlist'
+        'le_device_bindings', 'le_daily_scan_usage', 'le_admin_settings',
+        'waitlist'
       )
   loop
     execute format(

@@ -135,18 +135,125 @@ export async function scanChartWithTesseract(
   }
 }
 
+export type ScanQuotaClient = {
+  used: number;
+  remaining: number;
+  limit: number;
+  dayKey: string;
+  timezone: string;
+};
+
+export async function fetchScanQuota(identity: {
+  email: string;
+  deviceId: string;
+}): Promise<
+  | { ok: true; quota: ScanQuotaClient }
+  | { ok: false; error: string; code?: string; quota?: ScanQuotaClient }
+> {
+  const params = new URLSearchParams({
+    email: identity.email,
+    deviceId: identity.deviceId,
+  });
+  const response = await fetch(`/api/scan/quota?${params}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  const payload = (await response.json()) as Partial<ScanQuotaClient> & {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+  };
+  const quota =
+    typeof payload.limit === "number"
+      ? {
+          used: Number(payload.used) || 0,
+          remaining: Number(payload.remaining) || 0,
+          limit: payload.limit,
+          dayKey: String(payload.dayKey || ""),
+          timezone: String(payload.timezone || ""),
+        }
+      : undefined;
+  if (!response.ok || !payload.ok || !quota) {
+    return {
+      ok: false,
+      error: payload.error || "Could not load scan quota",
+      code: payload.code,
+      quota,
+    };
+  }
+  return { ok: true, quota };
+}
+
+/** Reserve one daily scan slot (server-side). */
+export async function consumeScanQuota(identity: {
+  email: string;
+  deviceId: string;
+}): Promise<
+  | { ok: true; quota: ScanQuotaClient }
+  | { ok: false; error: string; code?: string; quota?: ScanQuotaClient }
+> {
+  const response = await fetch("/api/scan/quota", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    cache: "no-store",
+    body: JSON.stringify({
+      email: identity.email,
+      deviceId: identity.deviceId,
+      consume: true,
+    }),
+  });
+  const payload = (await response.json()) as Partial<ScanQuotaClient> & {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    message?: string | null;
+  };
+  const quota =
+    typeof payload.limit === "number"
+      ? {
+          used: Number(payload.used) || 0,
+          remaining: Number(payload.remaining) || 0,
+          limit: payload.limit,
+          dayKey: String(payload.dayKey || ""),
+          timezone: String(payload.timezone || ""),
+        }
+      : undefined;
+  if (!response.ok || !payload.ok || !quota) {
+    return {
+      ok: false,
+      error: payload.message || payload.error || "Scan quota denied",
+      code: payload.code,
+      quota,
+    };
+  }
+  return { ok: true, quota };
+}
+
 export async function scanChartViaApi(
   file: File,
+  identity?: { email: string; deviceId: string; quotaReserved?: boolean },
 ): Promise<
-  | { ok: true; result: ChartScanResult }
-  | { ok: false; error: string; code?: string; openaiConfigured?: boolean }
+  | { ok: true; result: ChartScanResult; quota?: ScanQuotaClient }
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      openaiConfigured?: boolean;
+      quota?: ScanQuotaClient;
+    }
 > {
   const imageDataUrl = await fileToDataUrl(file);
   const response = await fetch("/api/scan/chart", {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     cache: "no-store",
-    body: JSON.stringify({ imageDataUrl }),
+    body: JSON.stringify({
+      imageDataUrl,
+      email: identity?.email,
+      deviceId: identity?.deviceId,
+      quotaReserved: identity?.quotaReserved === true,
+    }),
   });
   const payload = (await response.json()) as {
     ok?: boolean;
@@ -158,13 +265,30 @@ export async function scanChartViaApi(
     error?: string;
     code?: string;
     openaiConfigured?: boolean;
+    used?: number;
+    remaining?: number;
+    limit?: number;
+    dayKey?: string;
+    timezone?: string;
+    message?: string | null;
   };
+  const quota =
+    typeof payload.limit === "number"
+      ? {
+          used: Number(payload.used) || 0,
+          remaining: Number(payload.remaining) || 0,
+          limit: payload.limit,
+          dayKey: String(payload.dayKey || ""),
+          timezone: String(payload.timezone || ""),
+        }
+      : undefined;
   if (!response.ok || !payload.ok || !payload.symbol || !payload.direction) {
     return {
       ok: false,
-      error: payload.error || "Vision scan failed",
+      error: payload.message || payload.error || "Vision scan failed",
       code: payload.code,
       openaiConfigured: payload.openaiConfigured,
+      quota,
     };
   }
   return {
@@ -177,5 +301,6 @@ export async function scanChartViaApi(
       reason: payload.reason || "openai-vision",
       source: "openai-vision",
     },
+    quota,
   };
 }
