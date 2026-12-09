@@ -32,8 +32,14 @@ create table if not exists public.le_subscribers (
   status text not null default 'pending'
     check (status in ('pending', 'approved', 'declined')),
   approved_at timestamptz not null default now(),
-  mentor_id text references public.le_mentors (id) on delete set null
+  mentor_id text references public.le_mentors (id) on delete set null,
+  -- Origin of approval: paid_csv (prepaid import), subscription (admin panel), or null (cover/mentor link).
+  -- Never use id prefix alone to classify paid clients — CSV updates keep pre-existing sub_* ids.
+  source text
 );
+
+alter table public.le_subscribers
+  add column if not exists source text;
 
 create unique index if not exists le_subscribers_email_unique
   on public.le_subscribers (lower(email));

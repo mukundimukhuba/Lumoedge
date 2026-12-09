@@ -2318,6 +2318,11 @@ export function AdminDashboard() {
                           ...subscriber,
                           status,
                           approvedAt: approvedAt ?? subscriber.approvedAt,
+                          source:
+                            status === "approved" &&
+                            subscriber.source !== "paid_csv"
+                              ? "subscription"
+                              : subscriber.source,
                         }
                       : subscriber,
                   ),

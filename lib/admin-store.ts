@@ -13,6 +13,9 @@ export type Mentor = {
 
 export type SubscriberStatus = MentorStatus;
 
+/** How Capepulse/subscription access was granted. Mentors never set this. */
+export type SubscriberSource = "paid_csv" | "subscription" | null;
+
 export type Subscriber = {
   id: string;
   name: string;
@@ -20,6 +23,8 @@ export type Subscriber = {
   status: SubscriberStatus;
   approvedAt: string;
   mentorId: string | null;
+  /** paid_csv rows must stay approved unless Subscription explicitly declines. */
+  source: SubscriberSource;
 };
 
 /** Latest approved le_subscribers row by approvedAt (ISO), else null. */
@@ -265,6 +270,7 @@ function normalizeState(raw: Partial<AdminState>): AdminState {
     ...sub,
     status: sub.status ?? ("pending" as SubscriberStatus),
     mentorId: sub.mentorId ?? null,
+    source: sub.source === "paid_csv" || sub.source === "subscription" ? sub.source : null,
   }));
   const mentors = (raw.mentors ?? seeded.mentors).map((mentor) => ({
     ...mentor,
@@ -351,6 +357,7 @@ export function newSubscriber(input: {
   email: string;
   status?: SubscriberStatus;
   mentorId?: string | null;
+  source?: SubscriberSource;
 }): Subscriber {
   return {
     id: id("sub"),
@@ -359,6 +366,7 @@ export function newSubscriber(input: {
     status: input.status ?? "pending",
     approvedAt: new Date().toISOString(),
     mentorId: input.mentorId ?? null,
+    source: input.source ?? null,
   };
 }
 
@@ -390,8 +398,14 @@ export function upsertAccessRequest(input: {
       (subscriber) => subscriber.email.trim().toLowerCase() === email,
     );
     if (existing) {
-      if (existing.status === "approved") {
-        result = { ...existing, name: name || existing.name, email };
+      if (existing.status === "approved" || existing.source === "paid_csv") {
+        result = {
+          ...existing,
+          name: name || existing.name,
+          email,
+          status: "approved",
+          source: existing.source === "paid_csv" ? "paid_csv" : existing.source,
+        };
         return {
           ...current,
           subscribers: current.subscribers.map((subscriber) =>

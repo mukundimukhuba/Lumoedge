@@ -34,6 +34,7 @@ type SubscriberRow = {
   status: Subscriber["status"];
   approved_at: string;
   mentor_id: string | null;
+  source?: string | null;
 };
 
 type EaRow = {
@@ -101,6 +102,13 @@ function mapMentor(row: MentorRow): Mentor {
   };
 }
 
+function mapSubscriberSource(
+  value: string | null | undefined,
+): Subscriber["source"] {
+  if (value === "paid_csv" || value === "subscription") return value;
+  return null;
+}
+
 function mapSubscriber(row: SubscriberRow): Subscriber {
   return {
     id: row.id,
@@ -109,6 +117,7 @@ function mapSubscriber(row: SubscriberRow): Subscriber {
     status: row.status,
     approvedAt: row.approved_at,
     mentorId: row.mentor_id,
+    source: mapSubscriberSource(row.source),
   };
 }
 
@@ -293,6 +302,7 @@ export async function persistAdminState(
     status: s.status,
     approved_at: s.approvedAt,
     mentor_id: s.mentorId,
+    source: s.source ?? null,
   }));
   // EAs persist only via upsertManagedEaDb / Manage EAs — never from bulk
   // AdminState PUT (bulk GET omits image_data_url; upserting here would
@@ -702,10 +712,16 @@ export async function upsertAccessRequestDb(input: {
 
   if (existing) {
     const row = existing;
-    if (row.status === "approved") {
+    // Paid CSV imports stay approved — cover re-entry must never demote them.
+    if (row.status === "approved" || row.source === "paid_csv") {
       const { data, error } = await supabase
         .from("le_subscribers")
-        .update({ name: name || row.name, email })
+        .update({
+          name: name || row.name,
+          email,
+          status: "approved",
+          source: row.source === "paid_csv" ? "paid_csv" : row.source,
+        })
         .eq("id", row.id)
         .select("*")
         .single();
@@ -748,6 +764,7 @@ export async function upsertAccessRequestDb(input: {
       status: "pending",
       approved_at: new Date().toISOString(),
       mentor_id: null,
+      source: null,
     })
     .select("*")
     .single();
@@ -866,17 +883,17 @@ export async function registerCoverAccountDb(input: {
   const existingSub = await findSubscriberRowByEmail(supabase, email);
   let subscriber: Subscriber;
   if (existingSub) {
+    const keepApproved =
+      existingSub.status === "approved" || existingSub.source === "paid_csv";
     const { data, error } = await supabase
       .from("le_subscribers")
       .update({
         name,
         email,
-        status: existingSub.status === "approved" ? "approved" : "pending",
+        status: keepApproved ? "approved" : "pending",
         mentor_id: mentorId,
-        approved_at:
-          existingSub.status === "approved"
-            ? existingSub.approved_at
-            : registeredAt,
+        approved_at: keepApproved ? existingSub.approved_at : registeredAt,
+        source: existingSub.source ?? null,
       })
       .eq("id", existingSub.id)
       .select("*")
@@ -894,6 +911,7 @@ export async function registerCoverAccountDb(input: {
         status: "pending",
         approved_at: registeredAt,
         mentor_id: mentorId,
+        source: null,
       })
       .select("*")
       .single();
@@ -995,10 +1013,23 @@ export async function updateSubscriberStatusDb(input: {
   status: Subscriber["status"];
 }): Promise<Subscriber> {
   const supabase = createAdminClient();
+  const existing = await supabase
+    .from("le_subscribers")
+    .select("*")
+    .eq("id", input.id)
+    .maybeSingle();
+  throwIfError(existing.error, "load subscriber for status update");
+  const row = existing.data as SubscriberRow | null;
+  if (!row) throw new Error("subscriber not found");
+
+  // Subscription panel is the only path that may demote paid_csv; cover/mentor never should.
   const approvedAt =
     input.status === "approved" ? new Date().toISOString() : undefined;
-  const patch: Record<string, string> = { status: input.status };
+  const patch: Record<string, string | null> = { status: input.status };
   if (approvedAt) patch.approved_at = approvedAt;
+  if (input.status === "approved" && row.source !== "paid_csv") {
+    patch.source = "subscription";
+  }
   const { data, error } = await supabase
     .from("le_subscribers")
     .update(patch)
