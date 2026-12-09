@@ -1,5 +1,8 @@
 import { createAdminClient, isAdminConfigured } from "@/lib/supabase/admin";
-import { assertDeviceBindingDb } from "@/lib/admin-db";
+import {
+  assertDeviceBindingDb,
+  findActiveKeysForEmailDb,
+} from "@/lib/admin-db";
 import {
   DAILY_SCAN_LIMIT,
   SCAN_LIMIT_MESSAGE,
@@ -22,6 +25,7 @@ export type ScanQuotaResult =
         | "MISSING_IDENTITY"
         | "INVALID_DEVICE"
         | "DEVICE_MISMATCH"
+        | "UNLICENSED"
         | "SCAN_LIMIT"
         | "SUPABASE_UNAVAILABLE"
         | "QUOTA_FAILED";
@@ -54,9 +58,9 @@ async function readUsed(
 }
 
 /**
- * Ensure caller is a licensed-device identity. Unbound email (no row yet)
- * is allowed so quota still keys by email+device before Activate edge cases;
- * mismatch on an existing bind is rejected.
+ * Ensure caller is a licensed email on an allowed device.
+ * Requires at least one active license key for the email, and rejects
+ * DEVICE_MISMATCH when a bind already exists for another device.
  */
 async function assertIdentity(
   identity: ScanQuotaIdentity,
@@ -74,6 +78,14 @@ async function assertIdentity(
       ok: false,
       error: "Scan quota backend unavailable.",
       code: "SUPABASE_UNAVAILABLE",
+    };
+  }
+  const keys = await findActiveKeysForEmailDb(normalized.email);
+  if (keys.length === 0) {
+    return {
+      ok: false,
+      error: "No active license for this email.",
+      code: "UNLICENSED",
     };
   }
   const binding = await assertDeviceBindingDb(normalized);

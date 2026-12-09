@@ -212,7 +212,8 @@ export async function POST(request: Request) {
         consumed.code === "SCAN_LIMIT"
           ? 429
           : consumed.code === "DEVICE_MISMATCH" ||
-              consumed.code === "INVALID_DEVICE"
+              consumed.code === "INVALID_DEVICE" ||
+              consumed.code === "UNLICENSED"
             ? 403
             : consumed.code === "MISSING_IDENTITY"
               ? 400

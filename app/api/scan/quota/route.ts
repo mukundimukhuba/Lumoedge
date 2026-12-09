@@ -31,7 +31,9 @@ function jsonFor(result: Awaited<ReturnType<typeof getScanQuotaDb>>) {
   const status =
     result.code === "SCAN_LIMIT"
       ? 429
-      : result.code === "DEVICE_MISMATCH" || result.code === "INVALID_DEVICE"
+      : result.code === "DEVICE_MISMATCH" ||
+          result.code === "INVALID_DEVICE" ||
+          result.code === "UNLICENSED"
         ? 403
         : result.code === "MISSING_IDENTITY"
           ? 400
