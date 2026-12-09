@@ -3221,16 +3221,23 @@ export function RobotConsole() {
         }),
       ]);
       if (cancelled) return;
+      // Transient misses (network / timeout): keep console — never treat as logout.
+      if (
+        !remote.ok ||
+        !sub.ok ||
+        (!device.ok && device.error !== "DEVICE_MISMATCH")
+      ) {
+        return;
+      }
       const key = remote.key;
       const holder = normalizeEmail(key?.holderEmail ?? "");
       const emailOk = !holder || email === holder;
       const eaOk = !key?.eaId || key.eaId === session.eaId;
-      // Fail closed: require live le_subscribers approved — mentor status alone
-      // must not keep console open; API miss clears local activation.
-      const approved = sub.ok && sub.subscriber?.status === "approved";
+      // Fail closed only on definitive remote denials.
+      const approved = sub.subscriber?.status === "approved";
+      const deviceLocked = !device.ok && device.error === "DEVICE_MISMATCH";
       if (
-        !device.ok ||
-        !sub.ok ||
+        deviceLocked ||
         !approved ||
         !key ||
         key.status !== "active" ||

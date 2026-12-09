@@ -760,20 +760,39 @@ export async function remoteKeysForEmail(email: string): Promise<
 }
 
 export async function remoteKeyByCode(code: string): Promise<{
+  ok: boolean;
   key: LicenseKey | null;
   ea: ManagedEa | null;
+  error?: string;
 }> {
-  const response = await fetch(
-    `/api/access/licenses?code=${encodeURIComponent(code)}`,
-    { cache: "no-store" },
-  );
-  const payload = await parseJson<{
-    ok: boolean;
-    key?: LicenseKey | null;
-    ea?: ManagedEa | null;
-  }>(response);
-  if (!response.ok || !payload.ok) return { key: null, ea: null };
-  return { key: payload.key ?? null, ea: payload.ea ?? null };
+  try {
+    const response = await fetch(
+      `/api/access/licenses?code=${encodeURIComponent(code)}`,
+      { cache: "no-store" },
+    );
+    const payload = await parseJson<{
+      ok: boolean;
+      key?: LicenseKey | null;
+      ea?: ManagedEa | null;
+      error?: string;
+    }>(response);
+    if (!response.ok || !payload.ok) {
+      return {
+        ok: false,
+        key: null,
+        ea: null,
+        error: payload.error ?? `HTTP ${response.status}`,
+      };
+    }
+    return { ok: true, key: payload.key ?? null, ea: payload.ea ?? null };
+  } catch (error) {
+    return {
+      ok: false,
+      key: null,
+      ea: null,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
 }
 
 export async function remoteFindEa(eaId: string): Promise<ManagedEa | null> {

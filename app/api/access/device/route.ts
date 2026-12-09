@@ -7,6 +7,10 @@ import {
 import { requireSuperadmin } from "@/lib/admin-auth";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
+/**
+ * mode=check — assert only (no insert). Unbound emails return ok.
+ * mode=claim (default) — first device wins; used by Activate EA only.
+ */
 export async function POST(request: Request) {
   if (!isAdminConfigured()) {
     return NextResponse.json(

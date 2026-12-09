@@ -81,6 +81,10 @@ export function AccessCover() {
   const DEVICE_LOCK_MESSAGE =
     "This email is locked to a device. Ask a superadmin to Reactivate email before you can access Lumoedge again.";
 
+  function isDeviceLockError(error?: string) {
+    return error === "DEVICE_MISMATCH";
+  }
+
   async function goToLicense(emailValue: string) {
     const matched = await keysForEmail(emailValue);
     setMatchedKeys(matched);
@@ -90,6 +94,7 @@ export function AccessCover() {
     setStep("license");
   }
 
+  /** Check-only — never claim here. Binding is created on Activate EA. */
   async function assertCurrentDevice(emailValue: string): Promise<boolean> {
     const device = await remoteClaimDevice({
       email: emailValue,
@@ -97,6 +102,15 @@ export function AccessCover() {
       mode: "check",
     });
     if (device.ok) return true;
+    // Transient network / API failures must not look like a device lock.
+    if (!isDeviceLockError(device.error)) {
+      setError(
+        device.message ??
+          device.error ??
+          "Could not verify this device. Check your connection and try again.",
+      );
+      return false;
+    }
     clearAccessSession();
     setError(device.message ?? DEVICE_LOCK_MESSAGE);
     setStep("cover");
@@ -238,30 +252,39 @@ export function AccessCover() {
       return;
     }
     setError(null);
+    // Check-only on cover — do NOT claim. Premature claims locked users who
+    // only opened Capepulse / waited for keys, then returned on another browser.
     const deviceId = getOrCreateDeviceId();
     const device = await remoteClaimDevice({
       email: trimmedEmail,
       deviceId,
-      mode: "claim",
+      mode: "check",
     });
     if (!device.ok) {
-      clearAccessSession();
-      setError(
-        device.error === "DEVICE_MISMATCH"
-          ? DEVICE_LOCK_MESSAGE
-          : (device.message ?? DEVICE_LOCK_MESSAGE),
-      );
+      if (isDeviceLockError(device.error)) {
+        clearAccessSession();
+        setError(device.message ?? DEVICE_LOCK_MESSAGE);
+      } else {
+        setError(
+          device.message ??
+            device.error ??
+            "Could not verify this device. Check your connection and try again.",
+        );
+      }
       setStep("cover");
       return;
     }
+    const prior = loadAccessSession();
+    const sameEmail = normalizeEmail(prior.email) === trimmedEmail;
     persistPartial({
       name: trimmedName,
       email: trimmedEmail,
-      licenseKeyId: null,
-      licenseCode: null,
-      eaId: null,
-      eaSnapshot: null,
-      activatedAt: null,
+      // Keep activation only when re-entering as the same email (network recovery).
+      licenseKeyId: sameEmail ? prior.licenseKeyId : null,
+      licenseCode: sameEmail ? prior.licenseCode : null,
+      eaId: sameEmail ? prior.eaId : null,
+      eaSnapshot: sameEmail ? prior.eaSnapshot : null,
+      activatedAt: sameEmail ? prior.activatedAt : null,
     });
 
     // Prefer Capepulse payment → pending signup (never auto-approve on this CTA).
@@ -738,7 +761,7 @@ function LicenseStep({
       ) : (
         <p className="mt-6 border border-line bg-ink-elevated px-4 py-3 text-sm text-fog">
           No admin keys found for this email yet. Paste a key below if you have
-          one.
+          one. Your device is not locked until you successfully Activate EA.
         </p>
       )}
 

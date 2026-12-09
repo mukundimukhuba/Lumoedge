@@ -58,8 +58,13 @@ export function AppEntry() {
       }
 
       const remote = await remoteFindSubscriber(email);
-      // Fail closed: API miss / pending / declined / missing row → cover.
-      if (!remote.ok || remote.subscriber?.status !== "approved") {
+      // Transient network/API miss: keep local activation — do not random-kick.
+      if (!remote.ok) {
+        if (!cancelled) setGate("open");
+        return;
+      }
+      // Fail closed only on definitive remote status (pending / declined / missing).
+      if (remote.subscriber?.status !== "approved") {
         clearAccessSession();
         if (!cancelled) setGate("cover");
         return;

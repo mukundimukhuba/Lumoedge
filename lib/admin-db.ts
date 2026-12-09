@@ -462,8 +462,14 @@ type DeviceBindingRow = {
   license_key_id: string | null;
 };
 
+export type DeviceBindingInfo = {
+  email: string;
+  deviceId: string;
+  boundAt: string;
+};
+
 export type DeviceClaimResult =
-  | { ok: true; binding: { email: string; deviceId: string; boundAt: string } }
+  | { ok: true; binding: DeviceBindingInfo | null }
   | { ok: false; error: "DEVICE_MISMATCH" | "INVALID_DEVICE" };
 
 /** First device to claim an email wins; other devices are rejected. */
@@ -559,6 +565,11 @@ export async function claimDeviceBindingDb(input: {
   };
 }
 
+/**
+ * Check-only: never create a binding.
+ * Unbound emails return ok with binding=null so cover/waiting do not lock a
+ * device before Activate EA. Mismatch still returns DEVICE_MISMATCH.
+ */
 export async function assertDeviceBindingDb(input: {
   email: string;
   deviceId: string;
@@ -576,8 +587,7 @@ export async function assertDeviceBindingDb(input: {
   throwIfError(error, "assert device binding");
 
   if (!data) {
-    // Not bound yet — claim on first successful check path.
-    return claimDeviceBindingDb({ email, deviceId });
+    return { ok: true, binding: null };
   }
   const row = data as DeviceBindingRow;
   if (row.device_id !== deviceId) {

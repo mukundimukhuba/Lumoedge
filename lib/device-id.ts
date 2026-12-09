@@ -1,5 +1,8 @@
 const DEVICE_STORAGE_KEY = "lumoedge.device.v1";
 
+/** Tab-lifetime fallback when localStorage/sessionStorage are unavailable. */
+let memoryDeviceId: string | null = null;
+
 function randomId() {
   if (typeof crypto !== "undefined" && crypto.randomUUID) {
     return `dev_${crypto.randomUUID().replace(/-/g, "")}`;
@@ -15,18 +18,59 @@ function randomId() {
   return `dev_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Stable per-browser device id (localStorage). Used for one-email-one-device. */
+function readStoredId(storage: Storage): string | null {
+  try {
+    const existing = storage.getItem(DEVICE_STORAGE_KEY)?.trim();
+    if (existing && existing.length >= 8) return existing;
+  } catch {
+    // private mode / blocked storage
+  }
+  return null;
+}
+
+function writeStoredId(storage: Storage, id: string): boolean {
+  try {
+    storage.setItem(DEVICE_STORAGE_KEY, id);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stable per-browser device id (localStorage, then sessionStorage, then
+ * in-memory for this tab). Used for one-email-one-device.
+ *
+ * Never return a fresh random id on every call when storage writes fail —
+ * that falsely looks like a second device and triggers DEVICE_MISMATCH.
+ */
 export function getOrCreateDeviceId(): string {
   if (typeof window === "undefined") return "";
-  try {
-    const existing = window.localStorage.getItem(DEVICE_STORAGE_KEY)?.trim();
-    if (existing && existing.length >= 8) return existing;
-    const next = randomId();
-    window.localStorage.setItem(DEVICE_STORAGE_KEY, next);
-    return next;
-  } catch {
-    return randomId();
+
+  const fromLocal = readStoredId(window.localStorage);
+  if (fromLocal) {
+    memoryDeviceId = fromLocal;
+    return fromLocal;
   }
+
+  const fromSession = readStoredId(window.sessionStorage);
+  if (fromSession) {
+    memoryDeviceId = fromSession;
+    // Promote when localStorage becomes writable.
+    writeStoredId(window.localStorage, fromSession);
+    return fromSession;
+  }
+
+  if (memoryDeviceId && memoryDeviceId.length >= 8) {
+    return memoryDeviceId;
+  }
+
+  const next = randomId();
+  memoryDeviceId = next;
+  if (!writeStoredId(window.localStorage, next)) {
+    writeStoredId(window.sessionStorage, next);
+  }
+  return next;
 }
 
 /**
@@ -36,9 +80,15 @@ export function getOrCreateDeviceId(): string {
  */
 export function invalidateLocalDeviceId(): void {
   if (typeof window === "undefined") return;
+  memoryDeviceId = null;
   try {
     window.localStorage.removeItem(DEVICE_STORAGE_KEY);
   } catch {
     // ignore quota / private-mode failures
+  }
+  try {
+    window.sessionStorage.removeItem(DEVICE_STORAGE_KEY);
+  } catch {
+    // ignore
   }
 }
