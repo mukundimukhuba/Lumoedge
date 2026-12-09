@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
-import { orderSymbolCandidates, type ScanDirection } from "@/lib/chart-scan";
+import type { ScanDirection } from "@/lib/chart-scan";
 import {
   computeTradeLevels,
   mt5LevelsTimeframe,
   type Mt5DailyBar,
 } from "@/lib/mt5-levels";
 import { mt5Get } from "@/lib/mt5-rest";
+import { resolveBrokerSymbol } from "@/lib/mt5-symbols";
 
 type PlanBody = {
   token?: string;
@@ -30,13 +31,12 @@ async function resolveSymbol(
   const symbols = Array.isArray(list.raw)
     ? list.raw.filter((item): item is string => typeof item === "string")
     : [];
-  const upperMap = new Map(symbols.map((symbol) => [symbol.toUpperCase(), symbol]));
-  for (const candidate of orderSymbolCandidates(symbolRaw)) {
-    const hit = upperMap.get(candidate.toUpperCase());
-    if (hit) return { symbol: hit, source: list.source };
-  }
+  const resolved = resolveBrokerSymbol(symbolRaw, symbols);
   // Fall through — broker may still accept the raw symbol on OrderSend.
-  return { symbol: orderSymbolCandidates(symbolRaw)[0] || symbolRaw, source: list.source };
+  return {
+    symbol: resolved || symbolRaw.trim(),
+    source: list.source,
+  };
 }
 
 export async function POST(request: Request) {

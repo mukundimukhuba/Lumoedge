@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { orderSymbolCandidates } from "@/lib/chart-scan";
 import { mt5Get } from "@/lib/mt5-rest";
+import { resolveBrokerSymbol } from "@/lib/mt5-symbols";
 
 function asSymbolList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -47,27 +47,7 @@ export async function GET(request: Request) {
   }
 
   const symbols = asSymbolList(result.raw);
-  let resolved: string | null = null;
-  if (query) {
-    const candidates = orderSymbolCandidates(query);
-    const upperMap = new Map(symbols.map((symbol) => [symbol.toUpperCase(), symbol]));
-    for (const candidate of candidates) {
-      const hit = upperMap.get(candidate.toUpperCase());
-      if (hit) {
-        resolved = hit;
-        break;
-      }
-    }
-    if (!resolved) {
-      const needle = query.replace(/\./g, "").toUpperCase();
-      resolved =
-        symbols.find((symbol) => symbol.toUpperCase().replace(/\./g, "") === needle) ??
-        symbols.find((symbol) =>
-          symbol.toUpperCase().replace(/\./g, "").startsWith(needle),
-        ) ??
-        null;
-    }
-  }
+  const resolved = query ? resolveBrokerSymbol(query, symbols) : null;
 
   return NextResponse.json({
     ok: true,

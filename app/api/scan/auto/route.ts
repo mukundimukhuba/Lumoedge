@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server";
-import { orderSymbolCandidates, type ScanDirection } from "@/lib/chart-scan";
+import type { ScanDirection } from "@/lib/chart-scan";
 import {
   AUTO_SCAN_GATE,
   AUTO_SCAN_TIMEFRAME,
   evaluateCandleRules,
+  normalizeCandleBars,
   passesAutoGate,
 } from "@/lib/auto-scan";
 import {
   computeTradeLevels,
   type Mt5DailyBar,
 } from "@/lib/mt5-levels";
-import { mt5Get } from "@/lib/mt5-rest";
+import { mt5Get, type Mt5FetchOk } from "@/lib/mt5-rest";
+import {
+  brokerSymbolCandidates,
+  resolveBrokerSymbol,
+} from "@/lib/mt5-symbols";
 import {
   consumeScanQuotaDb,
   getScanQuotaDb,
@@ -31,40 +36,36 @@ type AutoBody = {
   requireQuota?: boolean;
 };
 
-async function resolveSymbol(
+function asSymbolList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is string => typeof item === "string" && item.trim().length > 0,
+  );
+}
+
+async function loadBrokerSymbols(
   token: string,
-  symbolRaw: string,
   apiBase: string | null,
-): Promise<{ symbol: string; source: string } | { error: string; code?: string }> {
+): Promise<
+  | { ok: true; symbols: string[]; source: string }
+  | { ok: false; error: string; code?: string }
+> {
   const list = await mt5Get(
     `/SymbolList?id=${encodeURIComponent(token)}`,
     apiBase,
     20_000,
   );
   if (!list.ok) {
-    return { error: list.error, code: list.code };
+    return { ok: false, error: list.error, code: list.code };
   }
-  const symbols = Array.isArray(list.raw)
-    ? list.raw.filter((item): item is string => typeof item === "string")
-    : [];
-  const upperMap = new Map(
-    symbols.map((symbol) => [symbol.toUpperCase(), symbol]),
-  );
-  for (const candidate of orderSymbolCandidates(symbolRaw)) {
-    const hit = upperMap.get(candidate.toUpperCase());
-    if (hit) return { symbol: hit, source: list.source };
-  }
-  return {
-    symbol: orderSymbolCandidates(symbolRaw)[0] || symbolRaw,
-    source: list.source,
-  };
+  return { ok: true, symbols: asSymbolList(list.raw), source: list.source };
 }
 
-async function fetchIntradayBars(
+async function fetchIntradayBarsForSymbol(
   token: string,
   symbol: string,
   apiBase: string | null,
-) {
+): Promise<Mt5FetchOk | { ok: false; error: string; code?: string; source: string }> {
   const from = new Date().toISOString().replace(/\.\d{3}Z$/, "");
   const history = await mt5Get(
     `/PriceHistoryEx?id=${encodeURIComponent(token)}` +
@@ -75,7 +76,8 @@ async function fetchIntradayBars(
     apiBase,
     30_000,
   );
-  if (history.ok && Array.isArray(history.raw) && history.raw.length >= 12) {
+  const minBars = 8;
+  if (history.ok && normalizeCandleBars(history.raw).length >= minBars) {
     return history;
   }
 
@@ -87,8 +89,56 @@ async function fetchIntradayBars(
     apiBase,
     20_000,
   );
+  if (today.ok && normalizeCandleBars(today.raw).length >= minBars) {
+    return today;
+  }
+  if (history.ok && normalizeCandleBars(history.raw).length > 0) {
+    return history;
+  }
   if (today.ok) return today;
-  return history.ok ? history : today;
+  return history.ok
+    ? history
+    : {
+        ok: false,
+        error: history.error || today.error || "PriceHistoryEx failed.",
+        code: history.code || today.code,
+        source: history.source || today.source || apiBase || "",
+      };
+}
+
+async function fetchIntradayBars(
+  token: string,
+  candidates: string[],
+  apiBase: string | null,
+): Promise<
+  | { ok: true; symbol: string; bars: Mt5FetchOk }
+  | { ok: false; symbol: string; error: string; code?: string }
+> {
+  const minBars = 8;
+  let lastError = "PriceHistoryEx failed.";
+  let lastCode: string | undefined;
+  let lastSymbol = candidates[0] || "";
+  let thin: { symbol: string; bars: Mt5FetchOk } | null = null;
+
+  for (const symbol of candidates) {
+    lastSymbol = symbol;
+    const bars = await fetchIntradayBarsForSymbol(token, symbol, apiBase);
+    if (bars.ok && normalizeCandleBars(bars.raw).length >= minBars) {
+      return { ok: true, symbol, bars };
+    }
+    if (!bars.ok) {
+      lastError = bars.error;
+      lastCode = bars.code;
+      continue;
+    }
+    if (!thin && normalizeCandleBars(bars.raw).length > 0) {
+      thin = { symbol, bars };
+    }
+    lastError = "Not enough live candles.";
+  }
+
+  if (thin) return { ok: true, symbol: thin.symbol, bars: thin.bars };
+  return { ok: false, symbol: lastSymbol, error: lastError, code: lastCode };
 }
 
 export async function POST(request: Request) {
@@ -234,33 +284,34 @@ export async function POST(request: Request) {
   }
 
   const pinned = apiBase || account.source;
-  const resolved = await resolveSymbol(token, symbolRaw, pinned);
-  if ("error" in resolved) {
+  const listed = await loadBrokerSymbols(token, pinned);
+  if (!listed.ok) {
     return NextResponse.json(
       {
         ok: false,
         action: "skip",
-        error: resolved.error,
-        code: resolved.code,
+        error: listed.error,
+        code: listed.code,
         accuracy: 0,
         requestedSymbol: symbolRaw,
       },
-      { status: resolved.code === "RECONNECT" ? 401 : 502 },
+      { status: listed.code === "RECONNECT" ? 401 : 502 },
     );
   }
 
-  const { symbol } = resolved;
-  const bars = await fetchIntradayBars(token, symbol, pinned);
-  if (!bars.ok) {
+  const candidates = brokerSymbolCandidates(symbolRaw, listed.symbols);
+  const primary =
+    resolveBrokerSymbol(symbolRaw, listed.symbols) || candidates[0] || symbolRaw;
+  if (candidates.length === 0) {
     return NextResponse.json(
       {
         ok: true,
         action: "skip",
-        symbol,
+        symbol: primary,
         requestedSymbol: symbolRaw,
         accuracy: 0,
-        reason: bars.error || "PriceHistoryEx failed.",
-        code: bars.code,
+        reason: `No broker symbol match for ${symbolRaw}.`,
+        code: "INVALID_SYMBOL",
         source: pinned,
         gate: AUTO_SCAN_GATE,
       },
@@ -268,6 +319,26 @@ export async function POST(request: Request) {
     );
   }
 
+  const history = await fetchIntradayBars(token, candidates, pinned);
+  if (!history.ok) {
+    return NextResponse.json(
+      {
+        ok: true,
+        action: "skip",
+        symbol: history.symbol || primary,
+        requestedSymbol: symbolRaw,
+        accuracy: 0,
+        reason: history.error || "PriceHistoryEx failed.",
+        code: history.code,
+        source: pinned,
+        gate: AUTO_SCAN_GATE,
+      },
+      { status: 200 },
+    );
+  }
+
+  const symbol = history.symbol;
+  const bars = history.bars;
   const candle = evaluateCandleRules(bars.raw);
   if (!passesAutoGate(candle) || candle.action === "skip") {
     const reason =

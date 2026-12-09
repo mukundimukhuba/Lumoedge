@@ -717,6 +717,7 @@ export function AutoTradeEngineOverlay({
                   {row.symbol}
                 </span>
                 <span
+                  title={row.reason || undefined}
                   className={`tabular-nums ${
                     row.status === "pass"
                       ? "text-edge"

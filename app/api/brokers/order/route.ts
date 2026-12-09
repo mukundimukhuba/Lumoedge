@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { orderSymbolCandidates } from "@/lib/chart-scan";
 import { orderMt5Bases } from "@/lib/mt5-brokers";
 import { isMt5TokenError, mt5Get } from "@/lib/mt5-rest";
+import { brokerSymbolCandidates } from "@/lib/mt5-symbols";
 
 /** MT5 OrderSend operations: 0 Buy, 1 Sell */
 const OPERATION_BY_DIRECTION = {
@@ -148,8 +149,7 @@ export async function POST(request: Request) {
       { status: 401 },
     );
   }
-  const symbols = orderSymbolCandidates(symbolRaw);
-  if (symbols.length === 0) {
+  if (!symbolRaw.trim()) {
     return NextResponse.json(
       { ok: false, error: "Symbol is required." },
       { status: 400 },
@@ -187,8 +187,29 @@ export async function POST(request: Request) {
     );
   }
 
+  const pinned = apiBase || (summary.ok ? summary.source : null);
+  let symbols = orderSymbolCandidates(symbolRaw);
+  const listed = await mt5Get(
+    `/SymbolList?id=${encodeURIComponent(token)}`,
+    pinned,
+    20_000,
+  );
+  if (listed.ok && Array.isArray(listed.raw)) {
+    const brokerSymbols = listed.raw.filter(
+      (item): item is string => typeof item === "string",
+    );
+    const resolved = brokerSymbolCandidates(symbolRaw, brokerSymbols);
+    if (resolved.length > 0) symbols = resolved;
+  }
+  if (symbols.length === 0) {
+    return NextResponse.json(
+      { ok: false, error: "Symbol is required." },
+      { status: 400 },
+    );
+  }
+
   const operation = OPERATION_BY_DIRECTION[directionRaw];
-  const bases = orderMt5Bases(apiBase || (summary.ok ? summary.source : null));
+  const bases = orderMt5Bases(pinned);
   const errors: string[] = [];
   let sawTokenError = false;
   let sawOtherError = false;

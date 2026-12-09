@@ -78,7 +78,8 @@ function candleSide(bar: CandleBar): ScanDirection | null {
  */
 export function evaluateCandleRules(barsRaw: unknown): AutoCandlePlan {
   const rows = normalizeCandleBars(barsRaw);
-  if (rows.length < 12) {
+  // Need a full recent window (8); swing uses up to 20 when available.
+  if (rows.length < 8) {
     return {
       action: "skip",
       accuracy: 0,
@@ -86,10 +87,14 @@ export function evaluateCandleRules(barsRaw: unknown): AutoCandlePlan {
     };
   }
 
-  const recent = rows.slice(-8);
-  const swing = rows.slice(-Math.min(20, rows.length));
-  const last = recent[recent.length - 1]!;
-  const direction = candleSide(last);
+  // Prefer closed M15 bars for side/alignment; keep the live tip for entry.
+  const closed =
+    rows.length >= 9 ? rows.slice(0, -1) : rows;
+  const recent = closed.slice(-8);
+  const swing = closed.slice(-Math.min(20, closed.length));
+  const lastClosed = recent[recent.length - 1]!;
+  const live = rows[rows.length - 1]!;
+  const direction = candleSide(lastClosed);
   if (!direction) {
     return {
       action: "skip",
@@ -99,11 +104,12 @@ export function evaluateCandleRules(barsRaw: unknown): AutoCandlePlan {
   }
 
   const aligned = recent.filter((bar) => candleSide(bar) === direction).length;
-  const recentMove = last.close - recent[0]!.open;
-  const swingMove = last.close - swing[0]!.open;
+  const recentMove = lastClosed.close - recent[0]!.open;
+  const swingMove = lastClosed.close - swing[0]!.open;
   const recentAgrees = direction === "buy" ? recentMove > 0 : recentMove < 0;
   const swingAgrees = direction === "buy" ? swingMove > 0 : swingMove < 0;
-  const minMove = Math.abs(last.close) * 0.0004;
+  // ~0.03% of price — enough to reject noise, not so large it zero-rates FX.
+  const minMove = Math.abs(lastClosed.close) * 0.0003;
 
   if (
     aligned < 5 ||
@@ -127,7 +133,7 @@ export function evaluateCandleRules(barsRaw: unknown): AutoCandlePlan {
     action: direction,
     direction,
     accuracy,
-    entry: last.close,
+    entry: live.close,
     summary:
       direction === "buy"
         ? "Live candles rising with the session."
