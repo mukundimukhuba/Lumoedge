@@ -3,6 +3,7 @@ import {
   findActiveKeyByCodeDb,
   findActiveKeysForEmailDb,
   findEaByIdDb,
+  findSubscriberByEmailDb,
 } from "@/lib/admin-db";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
@@ -33,6 +34,17 @@ export async function GET(request: Request) {
         { ok: false, error: "email or code required" },
         { status: 400 },
       );
+    }
+
+    // Fail closed: listed keys only after Subscription approval (not mentor portal).
+    const subscriber = await findSubscriberByEmailDb(email);
+    if (!subscriber || subscriber.status !== "approved") {
+      return NextResponse.json({
+        ok: true,
+        matched: [],
+        count: 0,
+        hint: "Subscription must be approved before license keys are listed.",
+      });
     }
 
     // Do not return full license codes by email — that leaked usable keys

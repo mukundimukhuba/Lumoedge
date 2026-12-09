@@ -3315,7 +3315,8 @@ export function RobotConsole() {
         }),
       ]);
       if (cancelled) return;
-      // Transient misses (network / timeout): keep console — never treat as logout.
+      // Transient misses (network / timeout): keep console — AppEntry already
+      // fail-closed on entry; only definitive denials clear the session here.
       if (
         !remote.ok ||
         !sub.ok ||
@@ -3327,7 +3328,6 @@ export function RobotConsole() {
       const holder = normalizeEmail(key?.holderEmail ?? "");
       const emailOk = !holder || email === holder;
       const eaOk = !key?.eaId || key.eaId === session.eaId;
-      // Fail closed only on definitive remote denials.
       const approved = sub.subscriber?.status === "approved";
       const deviceLocked = !device.ok && device.error === "DEVICE_MISMATCH";
       if (

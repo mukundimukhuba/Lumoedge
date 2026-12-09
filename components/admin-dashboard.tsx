@@ -389,9 +389,9 @@ function MentorsPanel({
         Mentors
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Cover signups wait here — approve to unlock license/EA flow, decline to
-        block, or leave pending. Writes go through the gated Mentors API and
-        mirror onto Subscription.
+        Portal mentor accounts wait here — approve to let them sign into admin
+        (Manage EAs / License keys). This does not approve Capepulse /
+        Subscription app access; use Subscription for that.
       </p>
       <label className="mt-5 block">
         <span className="sr-only">Search mentors</span>
@@ -412,7 +412,7 @@ function MentorsPanel({
           onClick={() => {
             if (
               !window.confirm(
-                `Approve all ${pendingCount} pending cover/mentor signup${pendingCount === 1 ? "" : "s"}?`,
+                `Approve all ${pendingCount} pending mentor portal account${pendingCount === 1 ? "" : "s"}? This does not approve Subscription / app access.`,
               )
             ) {
               return;

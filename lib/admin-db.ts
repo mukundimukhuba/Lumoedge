@@ -904,7 +904,11 @@ export async function registerCoverAccountDb(input: {
   return { mentor: mapMentor(mentorRow as MentorRow), subscriber };
 }
 
-/** Mentors approve/decline — also mirrors status onto the linked subscriber. */
+/**
+ * Mentors approve/decline for the admin portal only.
+ * Capepulse / Subscription app access is separate — never set
+ * le_subscribers.status from mentor approval (fail-closed until Subscription).
+ */
 export async function updateMentorStatusDb(input: {
   id: string;
   status: Mentor["status"];
@@ -924,6 +928,7 @@ export async function updateMentorStatusDb(input: {
   const now = new Date().toISOString();
 
   if (!subscriberRow) {
+    // Link row for admin visibility only — always pending until Subscription approves.
     const subId = `sub_${Math.random().toString(36).slice(2, 10)}`;
     const { data, error: insertError } = await supabase
       .from("le_subscribers")
@@ -931,7 +936,7 @@ export async function updateMentorStatusDb(input: {
         id: subId,
         name: mentor.name,
         email,
-        status: input.status,
+        status: "pending",
         approved_at: now,
         mentor_id: mentor.id,
       })
@@ -940,27 +945,25 @@ export async function updateMentorStatusDb(input: {
     throwIfError(insertError, "create subscriber from mentor");
     subscriberRow = data as SubscriberRow;
   } else {
-    const patch: Record<string, string | null> = {
-      status: input.status,
-      mentor_id: mentor.id,
-      name: mentor.name || subscriberRow.name,
-      email,
-    };
-    if (input.status === "approved") patch.approved_at = now;
+    // Keep existing Capepulse/subscription status untouched.
     const { data, error: updateError } = await supabase
       .from("le_subscribers")
-      .update(patch)
+      .update({
+        mentor_id: mentor.id,
+        name: mentor.name || subscriberRow.name,
+        email,
+      })
       .eq("id", subscriberRow.id)
       .select("*")
       .single();
-    throwIfError(updateError, "mirror subscriber from mentor");
+    throwIfError(updateError, "link subscriber mentor_id");
     subscriberRow = data as SubscriberRow;
   }
 
   return { mentor, subscriber: mapSubscriber(subscriberRow) };
 }
 
-/** One-click Mentors: approve every pending cover/mentor signup (mirrors Subscription). */
+/** One-click Mentors: approve every pending mentor (does not approve Subscription). */
 export async function approveAllPendingMentorsDb(): Promise<{
   approved: number;
   mentors: Mentor[];

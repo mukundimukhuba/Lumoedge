@@ -22,6 +22,7 @@ type CoverGate = "checking" | "open" | "cover";
  *
  * Cover gate is fail-closed: a local activated EA alone never opens the
  * console until Supabase confirms le_subscribers status === "approved".
+ * Transient network misses stay on checking (retry) — never open console.
  */
 export function AppEntry() {
   const isClient = useSyncExternalStore(
@@ -35,6 +36,7 @@ export function AppEntry() {
     getActivatedEaServerSnapshot,
   );
   const [gate, setGate] = useState<CoverGate>("checking");
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     if (!isClient || hostedEaJson === "__pending__") return;
@@ -58,24 +60,27 @@ export function AppEntry() {
       }
 
       const remote = await remoteFindSubscriber(email);
-      // Transient network/API miss: keep local activation — do not random-kick.
+      if (cancelled) return;
+      // Transient network/API miss: stay checking and retry — never open console.
       if (!remote.ok) {
-        if (!cancelled) setGate("open");
+        window.setTimeout(() => {
+          if (!cancelled) setRetryTick((n) => n + 1);
+        }, 2000);
         return;
       }
-      // Fail closed only on definitive remote status (pending / declined / missing).
+      // Fail closed on definitive remote status (pending / declined / missing).
       if (remote.subscriber?.status !== "approved") {
         clearAccessSession();
-        if (!cancelled) setGate("cover");
+        setGate("cover");
         return;
       }
-      if (!cancelled) setGate("open");
+      setGate("open");
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [isClient, hostedEaJson]);
+  }, [isClient, hostedEaJson, retryTick]);
 
   if (
     !isClient ||
