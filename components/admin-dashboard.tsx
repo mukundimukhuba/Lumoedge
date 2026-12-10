@@ -338,8 +338,8 @@ function DashboardPanel({
           <StatCard
             label="Subscribers"
             value={
-              state.subscribers.filter(
-                (subscriber) => subscriber.status === "approved",
+              state.subscribers.filter((subscriber) =>
+                hasSubscriptionAccess(subscriber),
               ).length
             }
             hint="Approved app access"
@@ -516,8 +516,9 @@ function SubscriptionPanel({
 }) {
   const [filter, setFilter] = useState<SubscriberStatus | "all">("all");
   const [query, setQuery] = useState("");
-  const approvedCount = state.subscribers.filter(
-    (subscriber) => subscriber.status === "approved",
+  // Capepulse / app access only — never count paid_csv or null-source leftovers.
+  const approvedCount = state.subscribers.filter((subscriber) =>
+    hasSubscriptionAccess(subscriber),
   ).length;
   const rows = state.subscribers.filter((subscriber) => {
     if (filter !== "all" && subscriber.status !== filter) return false;
@@ -550,7 +551,8 @@ function SubscriptionPanel({
       </label>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <p className="text-sm font-semibold text-edge">
-          {approvedCount} approved · {state.subscribers.length} total
+          {approvedCount} Subscription-approved · {state.subscribers.length}{" "}
+          total
         </p>
         <button
           type="button"

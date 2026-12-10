@@ -375,11 +375,17 @@ export async function persistAdminState(
 
   // Bulk AdminState PUT must never promote Capepulse access. Only
   // updateSubscriberStatusDb (Subscription panel) may set approved+subscription.
+  // Also strip stale approved+paid_csv/null so Dashboard counts cannot climb
+  // from leftover admin tabs re-upserting demoted rows.
   const existingById = new Map(
     existing.subscribers.map((row) => [row.id, row] as const),
   );
   for (const row of subscriberRows) {
     const prev = existingById.get(row.id);
+    const incomingSource = mapSubscriberSource(row.source);
+    if (row.status === "approved" && incomingSource !== "subscription") {
+      row.status = prev?.status === "declined" ? "declined" : "pending";
+    }
     const incomingAccess = hasSubscriptionAccess({
       status: row.status as Subscriber["status"],
       source: mapSubscriberSource(row.source),
@@ -733,8 +739,9 @@ async function findSubscriberRowByEmail(
     (row) => row.email.trim().toLowerCase() === needle,
   );
   if (matches.length === 0) return null;
-  // Prefer approved if duplicates exist from casing drift.
+  // Prefer Subscription-panel access, then any approved, then pending.
   return (
+    matches.find((row) => hasSubscriptionAccess(mapSubscriber(row))) ??
     matches.find((row) => row.status === "approved") ??
     matches.find((row) => row.status === "pending") ??
     matches[0]

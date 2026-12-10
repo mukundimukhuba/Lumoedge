@@ -35,9 +35,47 @@ type Step = "cover" | "waiting" | "license";
 /** Capepulse checkout — ACCESS LUMOEDGE APP opens this for payment before pending approve. */
 export const CAPEPULSE_PAYMENT_URL = "https://capepaulse.lovable.app/";
 
+const CAPEPULSE_WINDOW_NAME = "lumoedge_capepulse";
+
 function openCapepulsePayment() {
   if (typeof window === "undefined") return;
   window.open(CAPEPULSE_PAYMENT_URL, "_blank", "noopener,noreferrer");
+}
+
+/**
+ * Reserve a tab under the click gesture. `window.open` after `await` is often
+ * blocked, which made clients think ACCESS skipped Capepulse payment.
+ */
+function reserveCapepulseWindow(): Window | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.open("about:blank", CAPEPULSE_WINDOW_NAME);
+  } catch {
+    return null;
+  }
+}
+
+function sendToCapepulse(paymentWindow: Window | null) {
+  if (paymentWindow && !paymentWindow.closed) {
+    try {
+      paymentWindow.location.href = CAPEPULSE_PAYMENT_URL;
+      paymentWindow.focus();
+      return;
+    } catch {
+      // Fall through to a fresh open.
+    }
+  }
+  openCapepulsePayment();
+}
+
+function closeReservedWindow(paymentWindow: Window | null) {
+  if (paymentWindow && !paymentWindow.closed) {
+    try {
+      paymentWindow.close();
+    } catch {
+      // Cross-origin / already navigated — ignore.
+    }
+  }
 }
 
 export function AccessCover() {
@@ -52,6 +90,7 @@ export function AccessCover() {
   const [subscriptionStatus, setSubscriptionStatus] =
     useState<SubscriberStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [checkingApproval, setCheckingApproval] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const logoTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
@@ -237,6 +276,38 @@ export function AccessCover() {
     saveAccessSession({ ...current, ...partial });
   }
 
+  async function checkApprovalStatus() {
+    const emailValue = normalizeEmail(email);
+    if (!emailValue) {
+      setError("Enter your email on the cover first.");
+      return;
+    }
+    setCheckingApproval(true);
+    setError(null);
+    try {
+      const remote = await remoteFindSubscriber(emailValue);
+      if (!remote.ok) {
+        setError(
+          remote.error ??
+            "Could not check approval status. Try again.",
+        );
+        return;
+      }
+      const status = remote.subscriber?.status ?? null;
+      setSubscriptionStatus(status);
+      if (hasSubscriptionAccess(remote.subscriber)) {
+        const deviceOk = await assertCurrentDevice(emailValue);
+        if (!deviceOk) return;
+        await goToLicense(emailValue);
+        return;
+      }
+      // Still waiting — stay on pending UI (never auto-approve).
+      setStep("waiting");
+    } finally {
+      setCheckingApproval(false);
+    }
+  }
+
   async function onCoverSubmit(event: FormEvent) {
     event.preventDefault();
     const trimmedName = name.trim();
@@ -250,6 +321,11 @@ export function AccessCover() {
       return;
     }
     setError(null);
+    // Reserve Capepulse under the click gesture BEFORE any await.
+    // Popup blockers swallow window.open after remoteFindSubscriber/device checks,
+    // which looked like “ACCESS didn’t require payment.”
+    const paymentWindow = reserveCapepulseWindow();
+
     // Check-only on cover — do NOT claim. Premature claims locked users who
     // only opened Capepulse / waited for keys, then returned on another browser.
     const deviceId = getOrCreateDeviceId();
@@ -259,6 +335,7 @@ export function AccessCover() {
       mode: "check",
     });
     if (!device.ok) {
+      closeReservedWindow(paymentWindow);
       if (isDeviceLockError(device.error)) {
         clearAccessSession();
         setError(device.message ?? DEVICE_LOCK_MESSAGE);
@@ -285,11 +362,12 @@ export function AccessCover() {
       activatedAt: sameEmail ? prior.activatedAt : null,
     });
 
-    // Prefer Capepulse payment → pending signup (never auto-approve on this CTA).
-    // Skip checkout only when Subscription is already approved remotely.
+    // Capepulse payment → pending signup (never auto-approve on this CTA).
+    // Skip checkout only when Subscription panel already granted access.
     const existing = await remoteFindSubscriber(trimmedEmail);
-    // Fail closed on status miss — do not open Capepulse / advance on local guess.
+    // Fail closed on status miss — do not advance on local guess.
     if (!existing.ok) {
+      closeReservedWindow(paymentWindow);
       setError(
         existing.error ??
           "Could not verify subscription status. Try again.",
@@ -299,8 +377,11 @@ export function AccessCover() {
     }
     const alreadyApproved = hasSubscriptionAccess(existing.subscriber);
 
-    if (!alreadyApproved) {
-      openCapepulsePayment();
+    if (alreadyApproved) {
+      closeReservedWindow(paymentWindow);
+    } else {
+      // Always force Capepulse for unpaid / non-Subscription rows (incl. paid_csv).
+      sendToCapepulse(paymentWindow);
     }
 
     const remote = await remoteUpsertAccessRequest({
@@ -309,6 +390,9 @@ export function AccessCover() {
     });
     // Fail closed — never fall back to localStorage seed approval.
     if (!remote.ok || !remote.subscriber) {
+      if (!alreadyApproved) {
+        // Payment tab already open — keep waiting UI available via Back → retry.
+      }
       setError(
         remote.error ?? "Could not register access request. Try again.",
       );
@@ -318,6 +402,7 @@ export function AccessCover() {
     const subscriber = remote.subscriber;
     setSubscriptionStatus(subscriber.status);
     if (hasSubscriptionAccess(subscriber)) {
+      closeReservedWindow(paymentWindow);
       await goToLicense(trimmedEmail);
       return;
     }
@@ -499,6 +584,10 @@ export function AccessCover() {
             name={name}
             email={email}
             status={subscriptionStatus}
+            checking={checkingApproval}
+            error={error}
+            onCheckStatus={() => void checkApprovalStatus()}
+            onOpenPayment={openCapepulsePayment}
             onLogoTripleTap={onLogoTripleTap}
           />
         ) : null}
@@ -611,11 +700,19 @@ function WaitingStep({
   name,
   email,
   status,
+  checking,
+  error,
+  onCheckStatus,
+  onOpenPayment,
   onLogoTripleTap,
 }: {
   name: string;
   email: string;
   status: SubscriberStatus | null;
+  checking: boolean;
+  error: string | null;
+  onCheckStatus: () => void;
+  onOpenPayment: () => void;
   onLogoTripleTap: () => void;
 }) {
   const declined = status === "declined";
@@ -625,7 +722,7 @@ function WaitingStep({
       <div className="flex flex-col items-center pt-6 text-center sm:pt-10">
         <CoverLogo onLogoTripleTap={onLogoTripleTap} />
         <p className="mt-8 text-[0.65rem] font-semibold tracking-[0.18em] text-mist uppercase">
-          {declined ? "Access declined" : "Waiting for approval"}
+          {declined ? "Access declined" : "Approval pending"}
         </p>
         <h1 className="mt-3 font-display text-[clamp(1.45rem,5.5vw,1.95rem)] leading-snug font-semibold tracking-tight text-ivory">
           {declined
@@ -641,27 +738,45 @@ function WaitingStep({
             </>
           ) : (
             <>
-              Thanks{name ? `, ${name.split(" ")[0]}` : ""}. Finish payment on
-              Capepulse if you haven’t yet, then return here. Your request for{" "}
+              Thanks{name ? `, ${name.split(" ")[0]}` : ""}.{" "}
+              <span className="text-ivory">Pay externally</span> on Capepulse
+              first — ACCESS never skips payment. Your request for{" "}
               <span className="text-ivory">{email}</span> stays{" "}
-              <span className="text-ivory">pending</span> until a superadmin
-              approves you under Subscription — then you can enter a license
-              key. This page advances automatically when approved.
+              <span className="text-ivory">pending</span> until Mukundi
+              approves you under Subscription. License unlocks only after that
+              approve — never automatically.
             </>
           )}
         </p>
       </div>
 
       {!declined ? (
-        <a
-          href={CAPEPULSE_PAYMENT_URL}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="console-cta mt-8 w-full rounded-full px-5 py-4 text-center text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
-        >
-          Open Capepulse payment
-        </a>
+        <div className="mt-8 space-y-3">
+          <a
+            href={CAPEPULSE_PAYMENT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              // Keep a click-path open even if the reserved ACCESS popup was blocked.
+              event.preventDefault();
+              onOpenPayment();
+            }}
+            className="console-cta block w-full rounded-full px-5 py-4 text-center text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
+          >
+            Open payment page
+          </a>
+          <button
+            type="button"
+            onClick={onCheckStatus}
+            disabled={checking}
+            className="w-full rounded-full border border-line px-5 py-3.5 text-[0.72rem] font-semibold tracking-[0.12em] text-mist uppercase transition-colors hover:border-mist/50 hover:text-ivory disabled:opacity-60"
+          >
+            {checking ? "Checking…" : "Check approval status"}
+          </button>
+        </div>
       ) : null}
+
+      {error ? <p className="mt-4 text-sm text-signal">{error}</p> : null}
 
       <div className="mt-10 border border-line bg-ink-elevated px-4 py-4 text-left">
         <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
@@ -676,8 +791,8 @@ function WaitingStep({
         </p>
         {!declined ? (
           <p className="mt-2 text-xs leading-relaxed text-fog">
-            Keep this tab open after Capepulse, or return anytime — we’ll pick
-            up when you’re approved.
+            Pay on Capepulse, then tap Check approval status anytime — or keep
+            this tab open; it advances only after Subscription approve.
           </p>
         ) : null}
       </div>
