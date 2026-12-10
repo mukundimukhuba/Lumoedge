@@ -8,8 +8,10 @@ import { requireSuperadmin } from "@/lib/admin-auth";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
- * mode=check — assert only (no insert). Unbound emails return ok.
- * mode=claim (default) — first device wins; used by Activate EA only.
+ * mode=check (default) — assert only (no insert). Unbound emails return ok.
+ * mode=claim — first device wins; requires licenseKeyId. Activate EA claims
+ * via `/api/access/activate` (not this route) so omitting mode must never
+ * create a premature bind.
  */
 export async function POST(request: Request) {
   if (!isAdminConfigured()) {
@@ -34,8 +36,24 @@ export async function POST(request: Request) {
       );
     }
 
+    const mode = body.mode === "claim" ? "claim" : "check";
+    if (mode === "claim") {
+      const licenseKeyId = (body.licenseKeyId ?? "").trim();
+      if (!licenseKeyId) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: "LICENSE_REQUIRED",
+            message:
+              "Device claim requires a license key. Activate EA to bind this device.",
+          },
+          { status: 400 },
+        );
+      }
+    }
+
     const result =
-      body.mode === "check"
+      mode === "check"
         ? await assertDeviceBindingDb({ email, deviceId })
         : await claimDeviceBindingDb({
             email,
