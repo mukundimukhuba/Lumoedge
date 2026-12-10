@@ -11,6 +11,7 @@ import {
   normalizeEmail,
   subscribeAccessStore,
 } from "@/lib/access-store";
+import { hasSubscriptionAccess } from "@/lib/admin-store";
 import { remoteFindSubscriber, remoteKeyByCode } from "@/lib/remote-admin";
 
 type CoverGate = "checking" | "open" | "cover";
@@ -72,8 +73,9 @@ export function AppEntry() {
         }, 2000);
         return;
       }
-      // Fail closed on definitive remote status (pending / declined / missing).
-      if (remote.subscriber?.status !== "approved") {
+      // Fail closed: Capepulse access is Subscription-panel only
+      // (approved + source=subscription). paid_csv / null never open console.
+      if (!hasSubscriptionAccess(remote.subscriber)) {
         clearAccessSession();
         setGate("cover");
         return;

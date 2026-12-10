@@ -10,6 +10,7 @@ import type {
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
+import { hasSubscriptionAccess } from "@/lib/admin-store";
 import {
   assertEaImageStoreable,
   clipEaImageForAdminList,
@@ -351,8 +352,9 @@ export async function persistAdminState(
   // Delete removed rows, then upsert current set.
   const existing = await fetchAdminState(supabase);
 
-  // Fail closed: new / reactivated license keys require Subscription-approved
-  // holders. Mentors must never mint console access for pending Capepulse emails.
+  // Fail closed: new / reactivated license keys require Subscription-panel
+  // access (status=approved AND source=subscription). paid_csv / mentor leftovers
+  // must never unlock minting.
   const previousKeys = new Map(
     existing.licenseKeys.map((key) => [key.id, key] as const),
   );
@@ -364,10 +366,29 @@ export async function persistAdminState(
     if (!isNew && !reactivated) continue;
     const holder = key.holderEmail.trim().toLowerCase();
     const subscriber = await findSubscriberRowByEmail(supabase, holder);
-    if (!subscriber || subscriber.status !== "approved") {
+    if (!hasSubscriptionAccess(subscriber ? mapSubscriber(subscriber) : null)) {
       throw new Error(
         `LICENSE_HOLDER_NOT_APPROVED: ${holder || "(missing email)"} must be Subscription-approved before a license can be issued.`,
       );
+    }
+  }
+
+  // Bulk AdminState PUT must never promote Capepulse access. Only
+  // updateSubscriberStatusDb (Subscription panel) may set approved+subscription.
+  const existingById = new Map(
+    existing.subscribers.map((row) => [row.id, row] as const),
+  );
+  for (const row of subscriberRows) {
+    const prev = existingById.get(row.id);
+    const incomingAccess = hasSubscriptionAccess({
+      status: row.status as Subscriber["status"],
+      source: mapSubscriberSource(row.source),
+    });
+    const prevAccess = hasSubscriptionAccess(prev ?? null);
+    if (incomingAccess && !prevAccess) {
+      // Clamp silent promotions from stale admin snapshots / CSV leftovers.
+      row.status = prev?.status === "declined" ? "declined" : "pending";
+      if (row.source === "subscription") row.source = prev?.source ?? null;
     }
   }
 
@@ -732,16 +753,16 @@ export async function upsertAccessRequestDb(input: {
 
   if (existing) {
     const row = existing;
-    // Keep currently approved rows approved (including paid_csv). Never
-    // silent-approve from a stale paid_csv tag after Subscription demoted them.
-    if (row.status === "approved") {
+    // Cover upsert never grants Capepulse access. Only Subscription-panel rows
+    // (approved + source=subscription) stay approved; paid_csv / null stay pending.
+    if (hasSubscriptionAccess(mapSubscriber(row))) {
       const { data, error } = await supabase
         .from("le_subscribers")
         .update({
           name: name || row.name,
           email,
           status: "approved",
-          source: row.source === "paid_csv" ? "paid_csv" : row.source,
+          source: "subscription",
         })
         .eq("id", row.id)
         .select("*")
@@ -904,9 +925,9 @@ export async function registerCoverAccountDb(input: {
   const existingSub = await findSubscriberRowByEmail(supabase, email);
   let subscriber: Subscriber;
   if (existingSub) {
-    // Portal signup never grants Capepulse access — only keep an already-approved
-    // Subscription row. A paid_csv tag alone must not re-approve after demotion.
-    const keepApproved = existingSub.status === "approved";
+    // Portal signup never grants Capepulse access — only keep Subscription-panel
+    // grants. paid_csv / null leftovers must not stay approved via Create account.
+    const keepApproved = hasSubscriptionAccess(mapSubscriber(existingSub));
     const { data, error } = await supabase
       .from("le_subscribers")
       .update({
@@ -915,7 +936,7 @@ export async function registerCoverAccountDb(input: {
         status: keepApproved ? "approved" : "pending",
         mentor_id: mentorId,
         approved_at: keepApproved ? existingSub.approved_at : registeredAt,
-        source: existingSub.source ?? null,
+        source: keepApproved ? "subscription" : existingSub.source ?? null,
       })
       .eq("id", existingSub.id)
       .select("*")
@@ -1044,12 +1065,13 @@ export async function updateSubscriberStatusDb(input: {
   const row = existing.data as SubscriberRow | null;
   if (!row) throw new Error("subscriber not found");
 
-  // Subscription panel is the only path that may demote paid_csv; cover/mentor never should.
+  // Subscription panel is the only intentional Capepulse grant path.
+  // Approve always stamps source=subscription (even over paid_csv audit tags).
   const approvedAt =
     input.status === "approved" ? new Date().toISOString() : undefined;
   const patch: Record<string, string | null> = { status: input.status };
   if (approvedAt) patch.approved_at = approvedAt;
-  if (input.status === "approved" && row.source !== "paid_csv") {
+  if (input.status === "approved") {
     patch.source = "subscription";
   }
   const { data, error } = await supabase

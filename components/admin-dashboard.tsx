@@ -25,6 +25,7 @@ import {
 } from "@/lib/admin-scope";
 import {
   EA_SYMBOL_OPTIONS,
+  hasSubscriptionAccess,
   latestApprovedSubscriber,
   newCalendarEvent,
   newEa,
@@ -1171,7 +1172,7 @@ function LicenseKeysPanel({
     const local = state.subscribers.find(
       (subscriber) =>
         subscriber.email.trim().toLowerCase() === email &&
-        subscriber.status === "approved",
+        hasSubscriptionAccess(subscriber),
     );
     setCreating(true);
     setError(null);
@@ -1183,7 +1184,7 @@ function LicenseKeysPanel({
       setError(remote.error ?? "Could not verify Subscription status.");
       return;
     }
-    if (remote.subscriber?.status !== "approved") {
+    if (!hasSubscriptionAccess(remote.subscriber)) {
       setError(
         "Subscription must be approved by superadmin before creating a license.",
       );
@@ -2349,9 +2350,9 @@ export function AdminDashboard() {
                           ...subscriber,
                           status,
                           approvedAt: approvedAt ?? subscriber.approvedAt,
+                          // Subscription panel is the only Capepulse grant — always stamp.
                           source:
-                            status === "approved" &&
-                            subscriber.source !== "paid_csv"
+                            status === "approved"
                               ? "subscription"
                               : subscriber.source,
                         }

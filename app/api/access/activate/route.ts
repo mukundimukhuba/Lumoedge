@@ -6,6 +6,7 @@ import {
   findEaByIdDb,
   findSubscriberByEmailDb,
 } from "@/lib/admin-db";
+import { hasSubscriptionAccess } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
@@ -89,7 +90,7 @@ export async function POST(request: Request) {
     }
 
     const subscriber = await findSubscriberByEmailDb(email);
-    if (!subscriber || subscriber.status !== "approved") {
+    if (!hasSubscriptionAccess(subscriber)) {
       return NextResponse.json(
         { ok: false, error: "NOT_APPROVED" },
         { status: 403 },

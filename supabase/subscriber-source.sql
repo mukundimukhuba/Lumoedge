@@ -6,4 +6,4 @@ alter table public.le_subscribers
   add column if not exists source text;
 
 comment on column public.le_subscribers.source is
-  'paid_csv | subscription | null (cover/mentor link only). Capepulse access follows status, not mentor approve.';
+  'paid_csv (CSV audit only) | subscription (Capepulse grant via Subscription panel) | null (cover/mentor link). Capepulse access requires status=approved AND source=subscription.';

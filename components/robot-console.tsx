@@ -23,6 +23,7 @@ import {
   subscribeAccessStore,
 } from "@/lib/access-store";
 import {
+  hasSubscriptionAccess,
   loadActiveBrokerLink,
   newBrokerConnection,
   saveActiveBrokerLink,
@@ -3328,7 +3329,7 @@ export function RobotConsole() {
       const holder = normalizeEmail(key?.holderEmail ?? "");
       const emailOk = !holder || email === holder;
       const eaOk = !key?.eaId || key.eaId === session.eaId;
-      const approved = sub.subscriber?.status === "approved";
+      const approved = hasSubscriptionAccess(sub.subscriber);
       const deviceLocked = !device.ok && device.error === "DEVICE_MISMATCH";
       if (
         deviceLocked ||

@@ -5,6 +5,7 @@ import {
   findEaByIdDb,
   findSubscriberByEmailDb,
 } from "@/lib/admin-db";
+import { hasSubscriptionAccess } from "@/lib/admin-store";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 
@@ -31,7 +32,7 @@ export async function GET(request: Request) {
       const subscriber = holder
         ? await findSubscriberByEmailDb(holder)
         : null;
-      if (!subscriber || subscriber.status !== "approved") {
+      if (!hasSubscriptionAccess(subscriber)) {
         return NextResponse.json({ ok: true, key: null, ea: null });
       }
       const ea = await findEaByIdDb(key.eaId);
@@ -45,9 +46,10 @@ export async function GET(request: Request) {
       );
     }
 
-    // Fail closed: listed keys only after Subscription approval (not mentor portal).
+    // Fail closed: listed keys only after Subscription-panel grant
+    // (approved + source=subscription). paid_csv / mentor leftovers never list.
     const subscriber = await findSubscriberByEmailDb(email);
-    if (!subscriber || subscriber.status !== "approved") {
+    if (!hasSubscriptionAccess(subscriber)) {
       return NextResponse.json({
         ok: true,
         matched: [],

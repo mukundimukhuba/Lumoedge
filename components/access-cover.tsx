@@ -14,6 +14,7 @@ import {
   type AccessSession,
 } from "@/lib/access-store";
 import {
+  hasSubscriptionAccess,
   type LicenseKey,
   type ManagedEa,
   type SubscriberStatus,
@@ -163,7 +164,7 @@ export function AccessCover() {
           } else {
             const subscriber = remote.subscriber;
             setSubscriptionStatus(subscriber?.status ?? null);
-            if (subscriber?.status === "approved") {
+            if (hasSubscriptionAccess(subscriber)) {
               await goToLicense(session.email);
             } else if (subscriber) {
               setStep("waiting");
@@ -180,13 +181,10 @@ export function AccessCover() {
                 setStep("cover");
               } else {
                 setSubscriptionStatus(created.subscriber.status);
-                setStep(
-                  created.subscriber.status === "approved"
-                    ? "license"
-                    : "waiting",
-                );
-                if (created.subscriber.status === "approved") {
+                if (hasSubscriptionAccess(created.subscriber)) {
                   await goToLicense(session.email);
+                } else {
+                  setStep("waiting");
                 }
               }
             }
@@ -216,7 +214,7 @@ export function AccessCover() {
       if (!remote.ok) return;
       const status = remote.subscriber?.status ?? null;
       setSubscriptionStatus(status);
-      if (status === "approved") {
+      if (hasSubscriptionAccess(remote.subscriber)) {
         const deviceOk = await assertCurrentDevice(emailValue);
         if (cancelled || !deviceOk) return;
         await goToLicense(emailValue);
@@ -299,7 +297,7 @@ export function AccessCover() {
       setStep("cover");
       return;
     }
-    const alreadyApproved = existing.subscriber?.status === "approved";
+    const alreadyApproved = hasSubscriptionAccess(existing.subscriber);
 
     if (!alreadyApproved) {
       openCapepulsePayment();
@@ -319,11 +317,12 @@ export function AccessCover() {
     }
     const subscriber = remote.subscriber;
     setSubscriptionStatus(subscriber.status);
-    if (subscriber.status === "approved") {
+    if (hasSubscriptionAccess(subscriber)) {
       await goToLicense(trimmedEmail);
       return;
     }
     // Upsert keeps/creates pending (or declined until Reactivate) — never auto-approves.
+    // paid_csv leftovers stay off Activate until Subscription panel grants access.
     setStep("waiting");
   }
 

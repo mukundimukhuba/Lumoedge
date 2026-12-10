@@ -23,17 +23,36 @@ export type Subscriber = {
   status: SubscriberStatus;
   approvedAt: string;
   mentorId: string | null;
-  /** Audit tag only. Capepulse access follows status; paid_csv never silent-approves after demotion. */
+  /**
+   * Audit / grant origin:
+   * - `subscription` — Capepulse access granted only via Subscription panel
+   * - `paid_csv` — prepaid CSV import tag (never Capepulse access by itself)
+   * - null — cover/mentor link row (never Capepulse access by itself)
+   */
   source: SubscriberSource;
 };
 
-/** Latest approved le_subscribers row by approvedAt (ISO), else null. */
+/**
+ * Capepulse / console access is Subscription-panel only.
+ * `status=approved` with `paid_csv` or null source must never open Activate/console.
+ */
+export function hasSubscriptionAccess(
+  subscriber: Pick<Subscriber, "status" | "source"> | null | undefined,
+): boolean {
+  return (
+    Boolean(subscriber) &&
+    subscriber!.status === "approved" &&
+    subscriber!.source === "subscription"
+  );
+}
+
+/** Latest Subscription-panel approved row by approvedAt (ISO), else null. */
 export function latestApprovedSubscriber(
   subscribers: Subscriber[],
 ): Subscriber | null {
   let latest: Subscriber | null = null;
   for (const subscriber of subscribers) {
-    if (subscriber.status !== "approved") continue;
+    if (!hasSubscriptionAccess(subscriber)) continue;
     if (!latest) {
       latest = subscriber;
       continue;
@@ -398,14 +417,14 @@ export function upsertAccessRequest(input: {
       (subscriber) => subscriber.email.trim().toLowerCase() === email,
     );
     if (existing) {
-      // Never silent-approve from a paid_csv tag after Subscription demoted them.
-      if (existing.status === "approved") {
+      // Only Subscription-panel grants stay approved. paid_csv / null never keep Capepulse open.
+      if (hasSubscriptionAccess(existing)) {
         result = {
           ...existing,
           name: name || existing.name,
           email,
           status: "approved",
-          source: existing.source === "paid_csv" ? "paid_csv" : existing.source,
+          source: "subscription",
         };
         return {
           ...current,
