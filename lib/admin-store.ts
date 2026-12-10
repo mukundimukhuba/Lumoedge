@@ -23,7 +23,7 @@ export type Subscriber = {
   status: SubscriberStatus;
   approvedAt: string;
   mentorId: string | null;
-  /** paid_csv rows must stay approved unless Subscription explicitly declines. */
+  /** Audit tag only. Capepulse access follows status; paid_csv never silent-approves after demotion. */
   source: SubscriberSource;
 };
 
@@ -398,7 +398,8 @@ export function upsertAccessRequest(input: {
       (subscriber) => subscriber.email.trim().toLowerCase() === email,
     );
     if (existing) {
-      if (existing.status === "approved" || existing.source === "paid_csv") {
+      // Never silent-approve from a paid_csv tag after Subscription demoted them.
+      if (existing.status === "approved") {
         result = {
           ...existing,
           name: name || existing.name,

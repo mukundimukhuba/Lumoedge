@@ -25,6 +25,15 @@ export async function GET(request: Request) {
       if (!key) {
         return NextResponse.json({ ok: true, key: null, ea: null });
       }
+      // Fail closed: an active code alone must not hydrate console without
+      // Subscription approval for the holder email.
+      const holder = key.holderEmail.trim().toLowerCase();
+      const subscriber = holder
+        ? await findSubscriberByEmailDb(holder)
+        : null;
+      if (!subscriber || subscriber.status !== "approved") {
+        return NextResponse.json({ ok: true, key: null, ea: null });
+      }
       const ea = await findEaByIdDb(key.eaId);
       return NextResponse.json({ ok: true, key, ea });
     }

@@ -43,6 +43,7 @@ import {
   remoteApproveAllPendingMentors,
   remoteClearSubscribers,
   remoteDeleteSubscriber,
+  remoteFindSubscriber,
   remoteForgotPassword,
   remoteLoadAdminState,
   remoteProbeAdminSession,
@@ -200,12 +201,17 @@ function useAdminState(unlocked: boolean) {
   function update(mutator: (current: AdminState) => AdminState) {
     setState((current) => {
       if (!current) return current;
+      const previous = current;
       const next = mutator(current);
       saveAdminState(next);
       if (backendRef.current === "supabase") {
         void remoteSaveAdminState(next).then((result) => {
           if (!result.ok) {
             setSaveError(result.error ?? "Save failed");
+            // Roll back optimistic license/state mutations on server reject
+            // (e.g. LICENSE_HOLDER_NOT_APPROVED).
+            setState(previous);
+            saveAdminState(previous);
             return;
           }
           setSaveError(null);
@@ -1128,7 +1134,7 @@ function LicenseKeysPanel({
     holderName: string;
     holderEmail: string;
     mentorId: string | null;
-  }) => void;
+  }) => void | Promise<void>;
   onRevoke: (id: string) => void;
 }) {
   const isMentor = actor.role === "mentor";
@@ -1145,11 +1151,12 @@ function LicenseKeysPanel({
   const [holderName, setHolderName] = useState("");
   const [holderEmail, setHolderEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const selectedEaId = visibleEas.some((ea) => ea.id === eaId)
     ? eaId
     : (visibleEas[0]?.id ?? "");
 
-  function createKey() {
+  async function createKey() {
     if (!selectedEaId) {
       setError("Choose an EA.");
       return;
@@ -1158,11 +1165,35 @@ function LicenseKeysPanel({
       setError("Name and email are required.");
       return;
     }
+    const email = holderEmail.trim().toLowerCase();
+    // Mentors cannot see Subscription rows — always verify remotely.
+    // Superadmin can use local state first, then still confirm remotely.
+    const local = state.subscribers.find(
+      (subscriber) =>
+        subscriber.email.trim().toLowerCase() === email &&
+        subscriber.status === "approved",
+    );
+    setCreating(true);
+    setError(null);
+    const remote = local
+      ? { ok: true as const, subscriber: local }
+      : await remoteFindSubscriber(email);
+    setCreating(false);
+    if (!remote.ok) {
+      setError(remote.error ?? "Could not verify Subscription status.");
+      return;
+    }
+    if (remote.subscriber?.status !== "approved") {
+      setError(
+        "Subscription must be approved by superadmin before creating a license.",
+      );
+      return;
+    }
     const ea = visibleEas.find((item) => item.id === selectedEaId);
-    onGenerate({
+    await onGenerate({
       eaId: selectedEaId,
       holderName: holderName.trim(),
-      holderEmail: holderEmail.trim(),
+      holderEmail: email,
       mentorId: mentorIdForNewLicenseKey({ actor, ea }),
     });
     setHolderName("");
@@ -1257,11 +1288,11 @@ function LicenseKeysPanel({
         {error ? <p className="text-xs text-signal">{error}</p> : null}
         <button
           type="button"
-          disabled={!selectedEaId}
-          onClick={createKey}
+          disabled={!selectedEaId || creating}
+          onClick={() => void createKey()}
           className="console-cta rounded-full px-4 py-3 text-[0.68rem] font-semibold tracking-[0.12em] text-ivory uppercase disabled:opacity-45"
         >
-          Create license key
+          {creating ? "Checking…" : "Create license key"}
         </button>
       </div>
 

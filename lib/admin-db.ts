@@ -351,6 +351,26 @@ export async function persistAdminState(
   // Delete removed rows, then upsert current set.
   const existing = await fetchAdminState(supabase);
 
+  // Fail closed: new / reactivated license keys require Subscription-approved
+  // holders. Mentors must never mint console access for pending Capepulse emails.
+  const previousKeys = new Map(
+    existing.licenseKeys.map((key) => [key.id, key] as const),
+  );
+  for (const key of state.licenseKeys) {
+    if (key.status !== "active") continue;
+    const prev = previousKeys.get(key.id);
+    const isNew = !prev;
+    const reactivated = Boolean(prev && prev.status !== "active");
+    if (!isNew && !reactivated) continue;
+    const holder = key.holderEmail.trim().toLowerCase();
+    const subscriber = await findSubscriberRowByEmail(supabase, holder);
+    if (!subscriber || subscriber.status !== "approved") {
+      throw new Error(
+        `LICENSE_HOLDER_NOT_APPROVED: ${holder || "(missing email)"} must be Subscription-approved before a license can be issued.`,
+      );
+    }
+  }
+
   async function prune(
     table: string,
     keepIds: Set<string>,
@@ -712,8 +732,9 @@ export async function upsertAccessRequestDb(input: {
 
   if (existing) {
     const row = existing;
-    // Paid CSV imports stay approved — cover re-entry must never demote them.
-    if (row.status === "approved" || row.source === "paid_csv") {
+    // Keep currently approved rows approved (including paid_csv). Never
+    // silent-approve from a stale paid_csv tag after Subscription demoted them.
+    if (row.status === "approved") {
       const { data, error } = await supabase
         .from("le_subscribers")
         .update({
@@ -883,8 +904,9 @@ export async function registerCoverAccountDb(input: {
   const existingSub = await findSubscriberRowByEmail(supabase, email);
   let subscriber: Subscriber;
   if (existingSub) {
-    const keepApproved =
-      existingSub.status === "approved" || existingSub.source === "paid_csv";
+    // Portal signup never grants Capepulse access — only keep an already-approved
+    // Subscription row. A paid_csv tag alone must not re-approve after demotion.
+    const keepApproved = existingSub.status === "approved";
     const { data, error } = await supabase
       .from("le_subscribers")
       .update({

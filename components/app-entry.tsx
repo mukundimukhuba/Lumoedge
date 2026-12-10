@@ -11,7 +11,7 @@ import {
   normalizeEmail,
   subscribeAccessStore,
 } from "@/lib/access-store";
-import { remoteFindSubscriber } from "@/lib/remote-admin";
+import { remoteFindSubscriber, remoteKeyByCode } from "@/lib/remote-admin";
 
 type CoverGate = "checking" | "open" | "cover";
 
@@ -21,8 +21,8 @@ type CoverGate = "checking" | "open" | "cover";
  * Home Screen stays display-standalone instead of opening Safari chrome.
  *
  * Cover gate is fail-closed: a local activated EA alone never opens the
- * console until Supabase confirms le_subscribers status === "approved".
- * Transient network misses stay on checking (retry) — never open console.
+ * console until Supabase confirms Subscription approved AND the license
+ * code is still active for that email. Transient misses retry — never open.
  */
 export function AppEntry() {
   const isClient = useSyncExternalStore(
@@ -53,16 +53,20 @@ export function AppEntry() {
     void (async () => {
       const session = loadAccessSession();
       const email = normalizeEmail(session.email);
-      if (!email || !session.activatedAt || !session.eaId) {
+      const code = session.licenseCode?.trim() ?? "";
+      if (!email || !session.activatedAt || !session.eaId || !code) {
         clearAccessSession();
         if (!cancelled) setGate("cover");
         return;
       }
 
-      const remote = await remoteFindSubscriber(email);
+      const [remote, license] = await Promise.all([
+        remoteFindSubscriber(email),
+        remoteKeyByCode(code),
+      ]);
       if (cancelled) return;
       // Transient network/API miss: stay checking and retry — never open console.
-      if (!remote.ok) {
+      if (!remote.ok || !license.ok) {
         window.setTimeout(() => {
           if (!cancelled) setRetryTick((n) => n + 1);
         }, 2000);
@@ -70,6 +74,15 @@ export function AppEntry() {
       }
       // Fail closed on definitive remote status (pending / declined / missing).
       if (remote.subscriber?.status !== "approved") {
+        clearAccessSession();
+        setGate("cover");
+        return;
+      }
+      const key = license.key;
+      const holder = normalizeEmail(key?.holderEmail ?? "");
+      const emailOk = !holder || holder === email;
+      const eaOk = !key?.eaId || key.eaId === session.eaId;
+      if (!key || key.status !== "active" || !emailOk || !eaOk) {
         clearAccessSession();
         setGate("cover");
         return;
