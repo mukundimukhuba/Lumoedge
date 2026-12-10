@@ -742,7 +742,7 @@ function WaitingStep({
               <span className="text-ivory">Pay externally</span> on Capepulse
               first — ACCESS never skips payment. Your request for{" "}
               <span className="text-ivory">{email}</span> stays{" "}
-              <span className="text-ivory">pending</span> until Mukundi
+              <span className="text-ivory">pending</span> until lumoedge
               approves you under Subscription. License unlocks only after that
               approve — never automatically.
             </>
