@@ -10,7 +10,7 @@ import type {
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
-import { hasSubscriptionAccess } from "@/lib/admin-store";
+import { hasSubscriptionAccess, newLicenseKey } from "@/lib/admin-store";
 import {
   assertEaImageStoreable,
   clipEaImageForAdminList,
@@ -1168,6 +1168,103 @@ export async function findEaByIdDb(eaId: string): Promise<ManagedEa | null> {
     .maybeSingle();
   throwIfError(error, "find ea");
   return data ? mapEa(data as EaRow) : null;
+}
+
+/**
+ * Resolve the real Unlimited Bull EA from Manage EAs / le_eas.
+ * Prefers UNLIMITED BULLv1 and known id ea_kcwc4k2c when several match.
+ */
+export async function findUnlimitedBullEaDb(): Promise<ManagedEa | null> {
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("le_eas")
+    .select("*")
+    .ilike("name", "%unlimited bull%");
+  throwIfError(error, "find unlimited bull ea");
+  const rows = ((data ?? []) as EaRow[]).map(mapEa);
+  if (rows.length === 0) return null;
+
+  const score = (ea: ManagedEa) => {
+    const name = ea.name.trim().toLowerCase().replace(/\s+/g, " ");
+    let points = 0;
+    if (ea.id === "ea_kcwc4k2c") points += 100;
+    if (name === "unlimited bullv1") points += 50;
+    if (name.startsWith("unlimited bull")) points += 20;
+    if (ea.mentorId == null) points += 10;
+    return points;
+  };
+
+  return [...rows].sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
+/**
+ * Self-serve Unlimited Bull key for an approved+subscription email.
+ * Reuses an existing active Unlimited Bull key for that holder instead of minting duplicates.
+ * Does not bind a device — Activate EA still owns device lock.
+ */
+export async function ensureSelfServeUnlimitedBullKeyDb(email: string): Promise<{
+  key: LicenseKey;
+  ea: ManagedEa;
+  reused: boolean;
+  subscriber: Subscriber;
+}> {
+  const needle = email.trim().toLowerCase();
+  if (!needle || !needle.includes("@")) {
+    throw new Error("VALID_EMAIL_REQUIRED");
+  }
+
+  const subscriber = await findSubscriberByEmailDb(needle);
+  if (!hasSubscriptionAccess(subscriber)) {
+    const err = new Error("NOT_APPROVED") as Error & { code: string };
+    err.code = "NOT_APPROVED";
+    throw err;
+  }
+
+  const ea = await findUnlimitedBullEaDb();
+  if (!ea) {
+    const err = new Error("UNLIMITED_BULL_EA_MISSING") as Error & {
+      code: string;
+    };
+    err.code = "UNLIMITED_BULL_EA_MISSING";
+    throw err;
+  }
+
+  const existing = await findActiveKeysForEmailDb(needle);
+  const prior = existing.find((key) => key.eaId === ea.id);
+  if (prior) {
+    return { key: prior, ea, reused: true, subscriber: subscriber! };
+  }
+
+  const key = newLicenseKey({
+    eaId: ea.id,
+    holderName: subscriber!.name.trim() || needle.split("@")[0] || "Client",
+    holderEmail: needle,
+    mentorId: ea.mentorId,
+  });
+
+  const supabase = createAdminClient();
+  const { data, error } = await supabase
+    .from("le_license_keys")
+    .insert({
+      id: key.id,
+      code: key.code.trim().toUpperCase(),
+      ea_id: key.eaId,
+      mentor_id: key.mentorId,
+      holder_name: key.holderName,
+      holder_email: key.holderEmail,
+      created_at: key.createdAt,
+      status: key.status,
+    })
+    .select("*")
+    .single();
+  throwIfError(error, "insert self-serve license key");
+
+  return {
+    key: mapLicense(data as LicenseRow),
+    ea,
+    reused: false,
+    subscriber: subscriber!,
+  };
 }
 
 export async function upsertBrokerConnectionDb(
