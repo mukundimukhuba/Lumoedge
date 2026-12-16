@@ -759,6 +759,53 @@ export async function remoteKeysForEmail(email: string): Promise<
   return payload.matched ?? [];
 }
 
+/** Self-serve Unlimited Bull key (approved + subscription only). */
+export async function remoteGenerateUnlimitedBullKey(email: string): Promise<{
+  ok: boolean;
+  reused?: boolean;
+  key?: LicenseKey;
+  eaName?: string;
+  ea?: ManagedEa | null;
+  error?: string;
+  message?: string;
+}> {
+  try {
+    const response = await fetch("/api/access/generate-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    const payload = await parseJson<{
+      ok: boolean;
+      reused?: boolean;
+      key?: LicenseKey;
+      eaName?: string;
+      ea?: ManagedEa | null;
+      error?: string;
+      message?: string;
+    }>(response);
+    if (!response.ok || !payload.ok || !payload.key) {
+      return {
+        ok: false,
+        error: payload.error ?? `HTTP ${response.status}`,
+        message: payload.message,
+      };
+    }
+    return {
+      ok: true,
+      reused: payload.reused,
+      key: payload.key,
+      eaName: payload.eaName,
+      ea: payload.ea ?? null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
 export async function remoteKeyByCode(code: string): Promise<{
   ok: boolean;
   key: LicenseKey | null;

@@ -25,6 +25,7 @@ import {
   remoteClaimDevice,
   remoteFindEa,
   remoteFindSubscriber,
+  remoteGenerateUnlimitedBullKey,
   remoteKeyByCode,
   remoteKeysForEmail,
   remoteUpsertAccessRequest,
@@ -91,6 +92,7 @@ export function AccessCover() {
     useState<SubscriberStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkingApproval, setCheckingApproval] = useState(false);
+  const [generatingKey, setGeneratingKey] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const logoTapRef = useRef<{ count: number; timer: number | null }>({
     count: 0,
@@ -526,6 +528,47 @@ export function AccessCover() {
     await activateKey(key, { source: "paste", eaHint: remote.ea });
   }
 
+  async function onNoLicenseKey() {
+    const sessionEmail = normalizeEmail(email);
+    if (!sessionEmail) {
+      setError("Enter your email on the cover first.");
+      return;
+    }
+    setGeneratingKey(true);
+    setError(null);
+    try {
+      const generated = await remoteGenerateUnlimitedBullKey(sessionEmail);
+      if (!generated.ok || !generated.key) {
+        setError(
+          generated.message ??
+            (generated.error === "NOT_APPROVED"
+              ? "Your access request is not approved yet."
+              : generated.error === "UNLIMITED_BULL_EA_MISSING"
+                ? "Unlimited Bull EA is missing from admin Manage EAs."
+                : "Could not generate a license key. Try again."),
+        );
+        return;
+      }
+      // Refresh listing so Activate EA appears (same as admin-generated keys).
+      const matched = await keysForEmail(sessionEmail);
+      if (matched.length > 0) {
+        setMatchedKeys(matched);
+      } else {
+        setMatchedKeys([
+          {
+            key: generated.key,
+            eaName: generated.eaName ?? "UNLIMITED BULLv1",
+            ea: generated.ea ?? null,
+          },
+        ]);
+      }
+      setLicenseInput("");
+      setError(null);
+    } finally {
+      setGeneratingKey(false);
+    }
+  }
+
   if (!hydrated) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-ink text-fog">
@@ -598,11 +641,13 @@ export function AccessCover() {
             licenseInput={licenseInput}
             matchedKeys={matchedKeys}
             error={error}
+            generatingKey={generatingKey}
             onLicenseChange={setLicenseInput}
             onSubmit={onLicenseSubmit}
             onActivateMatched={(key) =>
               void activateKey(key, { source: "listed" })
             }
+            onNoLicenseKey={() => void onNoLicenseKey()}
           />
         ) : null}
       </main>
@@ -813,17 +858,21 @@ function LicenseStep({
   licenseInput,
   matchedKeys,
   error,
+  generatingKey,
   onLicenseChange,
   onSubmit,
   onActivateMatched,
+  onNoLicenseKey,
 }: {
   email: string;
   licenseInput: string;
   matchedKeys: { key: LicenseKey; eaName: string }[];
   error: string | null;
+  generatingKey: boolean;
   onLicenseChange: (value: string) => void;
   onSubmit: (event: FormEvent) => void;
   onActivateMatched: (key: LicenseKey) => void;
+  onNoLicenseKey: () => void;
 }) {
   // Paste-only warning: never show for listed-key activation failures that
   // mention re-paste / full code when a matched key is present.
@@ -904,6 +953,15 @@ function LicenseStep({
           Activate pasted key
         </button>
       </form>
+
+      <button
+        type="button"
+        disabled={generatingKey}
+        onClick={onNoLicenseKey}
+        className="mt-3 w-full py-3 text-[0.72rem] font-semibold tracking-[0.12em] text-fog uppercase transition-colors hover:text-ivory disabled:opacity-45"
+      >
+        {generatingKey ? "Generating…" : "I don't have license key"}
+      </button>
     </div>
   );
 }
