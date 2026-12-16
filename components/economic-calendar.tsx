@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   EconomicEvent,
+  FeedStatus,
   ImpactLevel,
 } from "@/lib/economic-calendar";
 import type { CalendarEvent } from "@/lib/admin-store";
@@ -20,6 +21,7 @@ type EconomicCalendarResponse = {
   displayMonth?: string;
   nextMonthLoaded?: boolean;
   source?: string;
+  feedStatus?: FeedStatus;
   events?: EconomicEvent[];
   adminSignals?: CalendarEvent[];
   error?: string;
@@ -50,6 +52,7 @@ export function EconomicCalendarScreen({ onBack }: { onBack: () => void }) {
   );
   const [displayMonth, setDisplayMonth] = useState("");
   const [nextMonthLoaded, setNextMonthLoaded] = useState(false);
+  const [feedStatus, setFeedStatus] = useState<FeedStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>("DATES");
@@ -76,6 +79,7 @@ export function EconomicCalendarScreen({ onBack }: { onBack: () => void }) {
         if (payload.subtitle) setSubtitle(payload.subtitle);
         if (payload.displayMonth) setDisplayMonth(payload.displayMonth);
         setNextMonthLoaded(Boolean(payload.nextMonthLoaded));
+        setFeedStatus(payload.feedStatus ?? "live");
         setError(null);
       } catch (err) {
         if (!cancelled) {
@@ -96,9 +100,10 @@ export function EconomicCalendarScreen({ onBack }: { onBack: () => void }) {
       void loadEconomic();
     }, 0);
 
+    // Poll less often — upstream Faireconomy rate-limits aggressive refreshes.
     const poll = window.setInterval(() => {
       void loadEconomic();
-    }, 60_000);
+    }, 120_000);
 
     const clock = window.setInterval(() => {
       const now = Date.now();
@@ -199,6 +204,17 @@ export function EconomicCalendarScreen({ onBack }: { onBack: () => void }) {
           <p className="mt-1 text-[0.7rem] tracking-[0.08em] text-mist uppercase">
             {displayMonth}
             {nextMonthLoaded ? " · next month loaded" : ""}
+          </p>
+        ) : null}
+        {feedStatus === "degraded" ? (
+          <p className="mt-2 text-[0.72rem] leading-snug text-amber-300/90">
+            Live week feed temporarily unavailable — showing schedule stubs
+            without invented figures. Biases return when the live feed
+            reconnects (same for every user).
+          </p>
+        ) : feedStatus === "cached" ? (
+          <p className="mt-2 text-[0.72rem] leading-snug text-mist">
+            Showing recently cached live week while the upstream feed rate-limits.
           </p>
         ) : null}
 

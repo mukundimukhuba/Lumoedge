@@ -491,28 +491,115 @@ export function mergeEconomicEvents(
   );
 }
 
+/** Warm-instance cache — Faireconomy/Cloudflare rate-limits (429) datacenter IPs. */
+let liveFeedMemory: { rows: LiveRow[]; at: number } | null = null;
+let liveFeedInflight: Promise<LiveFeedResult> | null = null;
+const LIVE_FEED_FRESH_MS = 5 * 60_000;
+const LIVE_FEED_STALE_MS = 45 * 60_000;
+
+const LIVE_FEED_HEADERS: HeadersInit = {
+  Accept: "application/json",
+  "Accept-Language": "en-US,en;q=0.9",
+  // Avoid UA strings that include "vercel" — those get 429 more often.
+  "User-Agent":
+    "Mozilla/5.0 (compatible; LumoedgeCalendar/1.1; +https://lumoedge.com)",
+};
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export type FeedStatus = "live" | "cached" | "degraded";
+
+export type LiveFeedResult = {
+  rows: LiveRow[];
+  status: FeedStatus;
+};
+
+/**
+ * Fetch the live week JSON with retries + last-good fallback.
+ * Never invents rows — empty only when upstream and cache both fail.
+ */
 export async function fetchLiveCalendarRows(
   fetchFn: typeof fetch = fetch,
 ): Promise<LiveRow[]> {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 9000);
-  try {
-    const res = await fetchFn(LIVE_CALENDAR_URL, {
-      headers: {
-        Accept: "application/json",
-        "User-Agent": "LumoedgeCalendar/1.0",
-      },
-      signal: ctrl.signal,
-      cache: "no-store",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as unknown;
-    return Array.isArray(data) ? (data as LiveRow[]) : [];
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
+  const result = await fetchLiveCalendarFeed(fetchFn);
+  return result.rows;
+}
+
+export async function fetchLiveCalendarFeed(
+  fetchFn: typeof fetch = fetch,
+): Promise<LiveFeedResult> {
+  const now = Date.now();
+  if (
+    liveFeedMemory &&
+    liveFeedMemory.rows.length > 0 &&
+    now - liveFeedMemory.at < LIVE_FEED_FRESH_MS
+  ) {
+    return { rows: liveFeedMemory.rows, status: "cached" };
   }
+
+  // Coalesce concurrent callers on a warm instance (calendar poll + parallel tabs).
+  if (!liveFeedInflight) {
+    liveFeedInflight = (async () => {
+      try {
+        return await pullLiveCalendarFeed(fetchFn);
+      } finally {
+        liveFeedInflight = null;
+      }
+    })();
+  }
+  return liveFeedInflight;
+}
+
+async function pullLiveCalendarFeed(
+  fetchFn: typeof fetch,
+): Promise<LiveFeedResult> {
+  const now = Date.now();
+  if (
+    liveFeedMemory &&
+    liveFeedMemory.rows.length > 0 &&
+    now - liveFeedMemory.at < LIVE_FEED_FRESH_MS
+  ) {
+    return { rows: liveFeedMemory.rows, status: "cached" };
+  }
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 9000);
+    try {
+      const res = await fetchFn(LIVE_CALENDAR_URL, {
+        headers: LIVE_FEED_HEADERS,
+        signal: ctrl.signal,
+        // Do not cache error/empty responses in the platform data cache.
+        cache: "no-store",
+      });
+      if (res.status === 429 || res.status >= 500) {
+        await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 200));
+        continue;
+      }
+      if (!res.ok) {
+        await sleep(250 * 2 ** attempt);
+        continue;
+      }
+      const data = (await res.json()) as unknown;
+      if (Array.isArray(data) && data.length > 0) {
+        const rows = data as LiveRow[];
+        liveFeedMemory = { rows, at: Date.now() };
+        return { rows, status: "live" };
+      }
+    } catch {
+      await sleep(300 * 2 ** attempt);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (liveFeedMemory && liveFeedMemory.rows.length > 0) {
+    return { rows: liveFeedMemory.rows, status: "cached" };
+  }
+
+  return { rows: [], status: "degraded" };
 }
 
 export type EconomicCalendarPayload = {
@@ -522,6 +609,7 @@ export type EconomicCalendarPayload = {
   displayMonth: string;
   nextMonthLoaded: boolean;
   source: string;
+  feedStatus: FeedStatus;
   fetchedAt: string;
   events: EconomicEvent[];
 };
@@ -557,7 +645,9 @@ export async function buildEconomicCalendar(
   nowMs: number = Date.now(),
   fetchFn: typeof fetch = fetch,
 ): Promise<EconomicCalendarPayload> {
-  const liveRows = await fetchLiveCalendarRows(fetchFn);
+  const feed = await fetchLiveCalendarFeed(fetchFn);
+  const liveRows = feed.rows;
+  const feedStatus = feed.status;
   const live = liveRows
     .map((row) => mapRow(row, "live", nowMs))
     .filter((row): row is EconomicEvent => Boolean(row));
@@ -638,6 +728,15 @@ export async function buildEconomicCalendar(
     return bAt - aAt;
   });
 
+  const sourceBase =
+    "Faireconomy Forex Factory week feed + scheduled major USD events";
+  const source =
+    feedStatus === "live"
+      ? sourceBase
+      : feedStatus === "cached"
+        ? `${sourceBase} (cached live week)`
+        : `${sourceBase} (live week unavailable — schedule only)`;
+
   return {
     ok: true,
     pair: PAIR,
@@ -650,7 +749,8 @@ export async function buildEconomicCalendar(
       ),
     ),
     nextMonthLoaded,
-    source: "Faireconomy Forex Factory week feed + scheduled major USD events",
+    source,
+    feedStatus,
     fetchedAt: new Date(nowMs).toISOString(),
     events,
   };
