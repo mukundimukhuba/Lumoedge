@@ -275,6 +275,51 @@ body {
   border-radius: 0.35rem;
 }
 
+@keyframes eco-cal-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes eco-signal-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 rgba(111, 214, 176, 0);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(111, 214, 176, 0.18);
+  }
+}
+
+.eco-cal-rise {
+  animation: eco-cal-rise 0.45s ease-out both;
+}
+
+.eco-cal-rise-delay {
+  animation: eco-cal-rise 0.55s ease-out 0.08s both;
+}
+
+.eco-cal-section {
+  animation: eco-cal-rise 0.5s ease-out both;
+}
+
+.eco-cal-card {
+  transition: background-color 0.25s ease;
+}
+
+.eco-cal-card:hover {
+  background-color: color-mix(in oklab, var(--edge) 6%, transparent);
+}
+
+.eco-signal-card {
+  animation: eco-signal-glow 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rise,
   .animate-rise-delay-1,
@@ -292,7 +337,11 @@ body {
   .console-cta-sheen,
   .console-ea-bubble,
   .console-radar-sweep,
-  .calendar-event-flash {
+  .calendar-event-flash,
+  .eco-cal-rise,
+  .eco-cal-rise-delay,
+  .eco-cal-section,
+  .eco-signal-card {
     animation: none;
   }
 }
