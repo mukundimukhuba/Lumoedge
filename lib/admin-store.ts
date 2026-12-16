@@ -263,7 +263,7 @@ export function seedAdminState(): AdminState {
     calendarEvents: [
       {
         id: "cal_seed_1",
-        title: "NFP SIGNAL",
+        title: "LUMOEDGE SIGNAL",
         message: "Watch XAUUSD into the print.",
         eventAt: soon,
         flashed: false,

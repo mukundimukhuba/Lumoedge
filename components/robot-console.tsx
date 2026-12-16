@@ -28,7 +28,6 @@ import {
   newBrokerConnection,
   saveActiveBrokerLink,
   type ActiveBrokerLink,
-  type CalendarEvent,
   type ManagedEa,
   type TradePush,
 } from "@/lib/admin-store";
@@ -68,6 +67,7 @@ import {
   AutoTradeEngineOverlay,
   mergeMt5HistoryIntoEngine,
 } from "@/components/auto-trade-engine";
+import { EconomicCalendarScreen } from "@/components/economic-calendar";
 import {
   formatPositionLine,
   type Mt5HistoryTrade,
@@ -76,11 +76,9 @@ import {
 import {
   remoteClaimDevice,
   remoteDismissTrade,
-  remoteFetchCalendar,
   remoteFindEa,
   remoteFindSubscriber,
   remoteKeyByCode,
-  remoteMarkCalendarFlashed,
   remotePendingTrade,
   remoteRecordBroker,
   remoteRemoveBroker,
@@ -2424,126 +2422,7 @@ function MetatraderPanel({
 }
 
 function CalendarScreen({ onBack }: { onBack: () => void }) {
-  const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [flashingIds, setFlashingIds] = useState<string[]>([]);
-  const [nowMs, setNowMs] = useState(0);
-  const flashedRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function readEvents() {
-      const events = await remoteFetchCalendar();
-      return [...events].sort(
-        (a, b) =>
-          new Date(a.eventAt).getTime() - new Date(b.eventAt).getTime(),
-      );
-    }
-
-    const boot = window.setTimeout(() => {
-      void readEvents().then((rows) => {
-        if (!cancelled) {
-          setEvents(rows);
-          setNowMs(Date.now());
-        }
-      });
-    }, 0);
-
-    const poll = window.setInterval(() => {
-      void readEvents().then((rows) => {
-        if (!cancelled) setEvents(rows);
-      });
-    }, 1500);
-
-    const clock = window.setInterval(() => {
-      const now = Date.now();
-      setNowMs(now);
-      setEvents((prev) => {
-        const due = prev.filter(
-          (event) =>
-            !event.flashed &&
-            !flashedRef.current.has(event.id) &&
-            new Date(event.eventAt).getTime() <= now,
-        );
-        if (due.length === 0) return prev;
-        const ids = due.map((event) => event.id);
-        ids.forEach((id) => flashedRef.current.add(id));
-        setFlashingIds(ids);
-        void remoteMarkCalendarFlashed(ids);
-        window.setTimeout(() => setFlashingIds([]), 1500);
-        return prev.map((event) =>
-          ids.includes(event.id) ? { ...event, flashed: true } : event,
-        );
-      });
-    }, 500);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(boot);
-      window.clearInterval(poll);
-      window.clearInterval(clock);
-    };
-  }, []);
-
-  return (
-    <div className="console-panel relative z-10 flex min-h-dvh flex-col bg-ink/40 text-ivory">
-      <header className="flex items-center justify-between px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-8">
-        <button
-          type="button"
-          onClick={onBack}
-          className="text-[0.7rem] font-semibold tracking-[0.22em] text-ivory/80 uppercase transition-colors hover:text-ivory"
-        >
-          Back
-        </button>
-        <span className="text-[0.65rem] font-medium tracking-[0.22em] text-mist uppercase">
-          Calendar
-        </span>
-      </header>
-      <div className="mx-auto w-full max-w-lg flex-1 px-5 pb-8 sm:px-8">
-        <h1 className="font-display text-2xl font-semibold tracking-tight text-ivory">
-          Calendar
-        </h1>
-        <p className="mt-2 text-sm text-fog">
-          Event signals from admin — due items flash bright twice.
-        </p>
-        <div className="mt-6 divide-y divide-line border-y border-line">
-          {events.length === 0 ? (
-            <p className="py-5 text-sm text-fog">No calendar events yet.</p>
-          ) : (
-            events.map((event) => {
-              const due =
-                nowMs > 0 && new Date(event.eventAt).getTime() <= nowMs;
-              return (
-                <div
-                  key={event.id}
-                  className={`flex items-start justify-between gap-3 px-2 py-3.5 ${
-                    flashingIds.includes(event.id) ? "calendar-event-flash" : ""
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs text-fog">
-                      {new Date(event.eventAt).toLocaleString("en-ZA")}
-                    </p>
-                    <p className="mt-1 font-semibold text-ivory">{event.title}</p>
-                    {event.message ? (
-                      <p className="mt-1 text-sm text-fog">{event.message}</p>
-                    ) : null}
-                  </div>
-                  <span
-                    className={`shrink-0 text-[0.62rem] font-semibold tracking-[0.12em] uppercase ${
-                      due ? "text-signal" : "text-edge"
-                    }`}
-                  >
-                    {due ? (event.flashed ? "Fired" : "Due") : "Soon"}
-                  </span>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  return <EconomicCalendarScreen onBack={onBack} />;
 }
 
 function TradePushPopup({
@@ -2688,7 +2567,7 @@ function SettingsPanel({
     {
       id: "calendar",
       label: "Calendar",
-      hint: "Admin event signals",
+      hint: "Economic events + lumoedge signals",
       onClick: () => setScreen("calendar"),
     },
   ] as const;

@@ -1535,7 +1535,7 @@ function AddSignalPanel({
         Add signal direction
       </h1>
       <p className="mt-2 text-sm text-fog">
-        Write an event signal — it lands on Calendar and flashes when due.
+        Write a lumoedge event signal — it lands on Calendar and flashes when due.
       </p>
       <div className="mt-5 space-y-3 border border-line bg-ink-elevated px-4 py-5">
         <label className="block">
@@ -1545,7 +1545,7 @@ function AddSignalPanel({
           <input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="NFP SIGNAL / XAUUSD BUY"
+            placeholder="LUMOEDGE SIGNAL / XAUUSD BUY"
             className="mt-2 w-full rounded-xl border border-line bg-ink px-4 py-3 text-sm text-ivory outline-none focus:border-signal/45"
           />
         </label>
