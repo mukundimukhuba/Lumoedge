@@ -51,7 +51,7 @@ create index if not exists le_subscribers_status_idx on public.le_subscribers (s
 create table if not exists public.le_eas (
   id text primary key,
   name text not null,
-  image_data_url text,
+  image_data_url text, -- unused; EA pictures live in /public/ea-images
   symbols text[] not null default '{}',
   updated_at timestamptz not null default now(),
   mentor_id text references public.le_mentors (id) on delete set null

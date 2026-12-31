@@ -1,11 +1,13 @@
 /**
- * Mentor EA images are stored as data-URLs on le_eas.image_data_url.
- *
- * Bulk /api/admin/state must NOT select image_data_url at all — clipping
- * after fetch still transfers megabytes and wedges PostgREST / mobile boot.
- * Compress on Manage EAs upload; keep a higher store ceiling so activate /
- * Open Console / single-EA admin reads can still deliver the mentor image.
+ * Mentor EA images are hosted as static files under /ea-images/.
+ * Do not read or write le_eas.image_data_url blobs — those payloads
+ * drove Supabase egress. Compress Manage EAs uploads in the browser;
+ * the server stores the file on disk when the runtime allows it.
  */
+
+import { hostedEaImageUrl, isHostedEaImageUrl } from "@/lib/ea-hosted-image";
+
+export { hostedEaImageUrl };
 
 /** Soft target after client compress (keeps /api/admin/state snappy). */
 export const TARGET_EA_IMAGE_CHARS = 180_000;
@@ -20,6 +22,7 @@ export function clipEaImageForAdminList(
   value: string | null | undefined,
 ): string | null {
   if (!value) return null;
+  if (isHostedEaImageUrl(value)) return value;
   if (value.length > MAX_EA_IMAGE_ADMIN_LIST_CHARS) return null;
   return value;
 }
