@@ -16,6 +16,10 @@ import {
   clipEaImageForAdminList,
 } from "@/lib/ea-image";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  isRestrictedBackendMessage,
+} from "@/lib/public-error";
 import { sanitizeUpstreamError } from "@/lib/with-timeout";
 
 type MentorRow = {
@@ -209,6 +213,9 @@ function scrubPublicConsoleNotice(value: string | null | undefined) {
 
 function throwIfError(error: { message: string } | null, context: string) {
   if (!error) return;
+  if (isRestrictedBackendMessage(error.message)) {
+    throw new Error(SERVICE_UNAVAILABLE_MESSAGE);
+  }
   throw new Error(
     `${context}: ${sanitizeUpstreamError(error.message, "Database unavailable. Try again.")}`,
   );
@@ -608,7 +615,7 @@ export async function claimDeviceBindingDb(input: {
         },
       };
     }
-    throw new Error(`insert device binding: ${error.message}`);
+    throwIfError(error, "insert device binding");
   }
 
   const row = data as DeviceBindingRow;
@@ -1159,15 +1166,21 @@ export async function findActiveKeyByIdDb(
   return data ? mapLicense(data as LicenseRow) : null;
 }
 
-export async function findEaByIdDb(eaId: string): Promise<ManagedEa | null> {
+export async function findEaByIdDb(
+  eaId: string,
+  options?: { includeImage?: boolean },
+): Promise<ManagedEa | null> {
+  const includeImage = options?.includeImage !== false;
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("le_eas")
-    .select("*")
+    .select(includeImage ? "*" : EA_ADMIN_LIST_COLUMNS)
     .eq("id", eaId)
     .maybeSingle();
   throwIfError(error, "find ea");
-  return data ? mapEa(data as EaRow) : null;
+  if (!data) return null;
+  const row = data as unknown as EaRow;
+  return mapEa(includeImage ? row : { ...row, image_data_url: null });
 }
 
 /**
@@ -1178,10 +1191,12 @@ export async function findUnlimitedBullEaDb(): Promise<ManagedEa | null> {
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("le_eas")
-    .select("*")
+    .select(EA_ADMIN_LIST_COLUMNS)
     .ilike("name", "%unlimited bull%");
   throwIfError(error, "find unlimited bull ea");
-  const rows = ((data ?? []) as EaRow[]).map(mapEa);
+  const rows = ((data ?? []) as unknown as EaRow[]).map((row) =>
+    mapEa({ ...row, image_data_url: null }),
+  );
   if (rows.length === 0) return null;
 
   const score = (ea: ManagedEa) => {
@@ -1337,7 +1352,7 @@ export async function fetchPendingTradePushDb(): Promise<{
   throwIfError(error, "pending trade");
   if (!data) return null;
   const trade = mapTrade(data as TradeRow);
-  const ea = await findEaByIdDb(trade.eaId);
+  const ea = await findEaByIdDb(trade.eaId, { includeImage: false });
   return { trade, eaName: ea?.name ?? "EA" };
 }
 

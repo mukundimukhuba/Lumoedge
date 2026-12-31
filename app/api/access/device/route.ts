@@ -5,6 +5,7 @@ import {
   clearDeviceBindingDb,
 } from "@/lib/admin-db";
 import { requireSuperadmin } from "@/lib/admin-auth";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
@@ -80,7 +81,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Device bind failed",
+        error: publicCaughtError(error, "Device bind failed"),
       },
       { status: 500 },
     );
@@ -120,7 +121,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Clear failed",
+        error: publicCaughtError(error, "Clear failed"),
       },
       { status: 500 },
     );

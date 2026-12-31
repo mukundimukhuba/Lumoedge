@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 import { getSiteUrl } from "@/lib/site-url";
+import { publicCaughtError } from "@/lib/public-error";
 import { getSupabasePublicEnv } from "@/lib/supabase/env";
 
 export async function POST(request: Request) {
@@ -42,7 +43,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Reset failed",
+        error: publicCaughtError(error, "Reset failed"),
       },
       { status: 500 },
     );

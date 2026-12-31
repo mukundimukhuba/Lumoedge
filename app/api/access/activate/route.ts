@@ -7,6 +7,7 @@ import {
   findSubscriberByEmailDb,
 } from "@/lib/admin-db";
 import { hasSubscriptionAccess } from "@/lib/admin-store";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
@@ -132,7 +133,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Activation failed",
+        error: publicCaughtError(error, "Activation failed"),
       },
       { status: 500 },
     );

@@ -1,3 +1,9 @@
+import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  isRestrictedBackendMessage,
+  toPublicErrorMessage,
+} from "@/lib/public-error";
+
 /** Fail closed when upstream Auth/DB stalls instead of hanging the UI forever. */
 
 export class TimeoutError extends Error {
@@ -45,6 +51,13 @@ export function fetchWithTimeout(
 export function sanitizeUpstreamError(message: string, fallback: string): string {
   const trimmed = message.trim();
   if (!trimmed) return fallback;
+  if (isRestrictedBackendMessage(trimmed)) {
+    return SERVICE_UNAVAILABLE_MESSAGE;
+  }
+  const publicMessage = toPublicErrorMessage(trimmed, fallback);
+  if (publicMessage === SERVICE_UNAVAILABLE_MESSAGE) {
+    return SERVICE_UNAVAILABLE_MESSAGE;
+  }
   if (
     /<!DOCTYPE|<html|SSL handshake failed|Error code 5\d\d|Web server is down/i.test(
       trimmed,

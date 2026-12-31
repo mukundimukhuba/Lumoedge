@@ -1,5 +1,10 @@
 import { createAdminClient, isAdminConfigured } from "@/lib/supabase/admin";
 import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  isRestrictedBackendMessage,
+  publicCaughtError,
+} from "@/lib/public-error";
+import {
   assertDeviceBindingDb,
   findActiveKeysForEmailDb,
 } from "@/lib/admin-db";
@@ -41,6 +46,13 @@ function normalizeIdentity(
   return { email, deviceId };
 }
 
+function throwIfQuotaError(message: string, context: string): never {
+  if (isRestrictedBackendMessage(message)) {
+    throw new Error(SERVICE_UNAVAILABLE_MESSAGE);
+  }
+  throw new Error(`${context}: ${message}`);
+}
+
 async function readUsed(
   email: string,
   dayKey: string,
@@ -52,7 +64,9 @@ async function readUsed(
     .eq("email", email)
     .eq("day_key", dayKey)
     .maybeSingle();
-  if (error) throw new Error(`read scan quota: ${error.message}`);
+  if (error) {
+    throwIfQuotaError(error.message, "read scan quota");
+  }
   const used = Number((data as { used_count?: unknown } | null)?.used_count);
   return Number.isFinite(used) ? Math.max(0, Math.floor(used)) : 0;
 }
@@ -115,7 +129,7 @@ export async function getScanQuotaDb(
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Quota read failed",
+      error: publicCaughtError(error, "Quota read failed"),
       code: "QUOTA_FAILED",
     };
   }
@@ -190,7 +204,7 @@ export async function consumeScanQuotaDb(
           return { ok: true, quota: quotaFromUsed(1, dayKey) };
         }
         if (!/duplicate|unique/i.test(insertError.message)) {
-          throw new Error(`insert scan quota: ${insertError.message}`);
+          throwIfQuotaError(insertError.message, "insert scan quota");
         }
         continue;
       }
@@ -209,7 +223,7 @@ export async function consumeScanQuotaDb(
         .maybeSingle();
 
       if (updateError) {
-        throw new Error(`update scan quota: ${updateError.message}`);
+        throwIfQuotaError(updateError.message, "update scan quota");
       }
       if (updated) {
         return {
@@ -238,7 +252,7 @@ export async function consumeScanQuotaDb(
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Quota consume failed",
+      error: publicCaughtError(error, "Quota consume failed"),
       code: "QUOTA_FAILED",
     };
   }

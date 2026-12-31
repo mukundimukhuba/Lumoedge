@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ensureSelfServeUnlimitedBullKeyDb } from "@/lib/admin-db";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
@@ -72,7 +73,10 @@ export async function POST(request: Request) {
       );
     }
     return NextResponse.json(
-      { ok: false, error: message },
+      {
+        ok: false,
+        error: publicCaughtError(error, "Could not generate license key"),
+      },
       { status: 500 },
     );
   }

@@ -5,6 +5,7 @@ import {
   updateMentorStatusDb,
 } from "@/lib/admin-db";
 import type { MentorStatus } from "@/lib/admin-store";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 const STATUSES: MentorStatus[] = ["pending", "approved", "declined"];
@@ -52,7 +53,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Update failed",
+        error: publicCaughtError(error, "Update failed"),
       },
       { status: 500 },
     );

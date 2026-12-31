@@ -12,6 +12,10 @@ import {
   subscribeAccessStore,
 } from "@/lib/access-store";
 import { hasSubscriptionAccess } from "@/lib/admin-store";
+import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  toPublicErrorMessage,
+} from "@/lib/public-error";
 import { remoteFindSubscriber, remoteKeyByCode } from "@/lib/remote-admin";
 
 type CoverGate = "checking" | "open" | "cover";
@@ -38,6 +42,7 @@ export function AppEntry() {
   );
   const [gate, setGate] = useState<CoverGate>("checking");
   const [retryTick, setRetryTick] = useState(0);
+  const [gateError, setGateError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isClient || hostedEaJson === "__pending__") return;
@@ -49,6 +54,7 @@ export function AppEntry() {
     }
 
     let cancelled = false;
+    let retryTimer: number | undefined;
     setGate("checking");
 
     void (async () => {
@@ -66,13 +72,21 @@ export function AppEntry() {
         remoteKeyByCode(code),
       ]);
       if (cancelled) return;
-      // Transient network/API miss: stay checking and retry — never open console.
+      // Transient network/API miss: stay fail-closed. Retry slowly so a
+      // restricted backend is not hammered, and show a short unavailable copy.
       if (!remote.ok || !license.ok) {
-        window.setTimeout(() => {
+        const message = toPublicErrorMessage(
+          remote.error ?? license.error,
+          SERVICE_UNAVAILABLE_MESSAGE,
+        );
+        setGateError(message);
+        const delay = Math.min(15_000, 4000 * 2 ** Math.min(retryTick, 2));
+        retryTimer = window.setTimeout(() => {
           if (!cancelled) setRetryTick((n) => n + 1);
-        }, 2000);
+        }, delay);
         return;
       }
+      setGateError(null);
       // Fail closed: Capepulse access is Subscription-panel only
       // (approved + source=subscription). paid_csv / null never open console.
       if (!hasSubscriptionAccess(remote.subscriber)) {
@@ -94,6 +108,7 @@ export function AppEntry() {
 
     return () => {
       cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
   }, [isClient, hostedEaJson, retryTick]);
 
@@ -104,11 +119,14 @@ export function AppEntry() {
   ) {
     return (
       <div
-        className="flex min-h-dvh items-center justify-center bg-ink text-fog"
+        className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-ink px-6 text-center text-fog"
         aria-busy="true"
         aria-label="Loading"
       >
-        Loading…
+        <p>Loading…</p>
+        {gateError ? (
+          <p className="max-w-sm text-sm text-signal">{gateError}</p>
+        ) : null}
       </div>
     );
   }

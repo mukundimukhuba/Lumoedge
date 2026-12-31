@@ -6,6 +6,7 @@ import {
   findSubscriberByEmailDb,
 } from "@/lib/admin-db";
 import { hasSubscriptionAccess } from "@/lib/admin-store";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 
@@ -35,7 +36,8 @@ export async function GET(request: Request) {
       if (!hasSubscriptionAccess(subscriber)) {
         return NextResponse.json({ ok: true, key: null, ea: null });
       }
-      const ea = await findEaByIdDb(key.eaId);
+      // AppEntry / paste only need key + EA name. Hero image is fetched on activate.
+      const ea = await findEaByIdDb(key.eaId, { includeImage: false });
       return NextResponse.json({ ok: true, key, ea });
     }
 
@@ -64,7 +66,7 @@ export async function GET(request: Request) {
     const keys = await findActiveKeysForEmailDb(email);
     const matched = await Promise.all(
       keys.map(async (key) => {
-        const ea = await findEaByIdDb(key.eaId);
+        const ea = await findEaByIdDb(key.eaId, { includeImage: false });
         const code = key.code.toUpperCase();
         const last = code.slice(-4);
         return {
@@ -90,7 +92,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "License lookup failed",
+        error: publicCaughtError(error, "License lookup failed"),
       },
       { status: 500 },
     );

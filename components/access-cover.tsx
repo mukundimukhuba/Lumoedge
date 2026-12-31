@@ -21,6 +21,10 @@ import {
 } from "@/lib/admin-store";
 import { getOrCreateDeviceId } from "@/lib/device-id";
 import {
+  SERVICE_UNAVAILABLE_MESSAGE,
+  toPublicErrorMessage,
+} from "@/lib/public-error";
+import {
   remoteActivateLicense,
   remoteClaimDevice,
   remoteFindEa,
@@ -265,7 +269,7 @@ export function AccessCover() {
     void syncApproval();
     const poll = window.setInterval(() => {
       void syncApproval();
-    }, 1200);
+    }, 8000);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
@@ -729,7 +733,11 @@ function CoverStep({
             className="mt-2 w-full rounded-xl border border-line bg-ink-elevated px-4 py-3.5 text-sm text-ivory outline-none focus:border-signal/45"
           />
         </label>
-        {error ? <p className="text-sm text-signal">{error}</p> : null}
+        {error ? (
+          <p className="text-sm text-signal">
+            {toPublicErrorMessage(error, SERVICE_UNAVAILABLE_MESSAGE)}
+          </p>
+        ) : null}
         <button
           type="submit"
           className="console-cta mt-2 w-full rounded-full px-5 py-4 text-[0.72rem] font-semibold tracking-[0.12em] text-ivory uppercase"
@@ -821,7 +829,11 @@ function WaitingStep({
         </div>
       ) : null}
 
-      {error ? <p className="mt-4 text-sm text-signal">{error}</p> : null}
+      {error ? (
+        <p className="mt-4 text-sm text-signal">
+          {toPublicErrorMessage(error, SERVICE_UNAVAILABLE_MESSAGE)}
+        </p>
+      ) : null}
 
       <div className="mt-10 border border-line bg-ink-elevated px-4 py-4 text-left">
         <p className="text-[0.65rem] font-semibold tracking-[0.14em] text-fog uppercase">
@@ -929,7 +941,9 @@ function LicenseStep({
       )}
 
       {showError ? (
-        <p className="mt-4 text-sm text-signal">{error}</p>
+        <p className="mt-4 text-sm text-signal">
+          {toPublicErrorMessage(error, SERVICE_UNAVAILABLE_MESSAGE)}
+        </p>
       ) : null}
 
       <form onSubmit={onSubmit} className="mt-8 space-y-4">

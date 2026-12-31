@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/admin-auth";
 import { clearDeviceBindingDb } from "@/lib/admin-db";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /**
@@ -41,7 +42,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Reactivate failed",
+        error: publicCaughtError(error, "Reactivate failed"),
       },
       { status: 500 },
     );
