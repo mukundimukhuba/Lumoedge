@@ -11,10 +11,9 @@ import type {
   TradePush,
 } from "@/lib/admin-store";
 import { hasSubscriptionAccess, newLicenseKey } from "@/lib/admin-store";
-import {
-  assertEaImageStoreable,
-  clipEaImageForAdminList,
-} from "@/lib/ea-image";
+import { clipEaImageForAdminList } from "@/lib/ea-image";
+import { hostedEaImageUrl } from "@/lib/ea-hosted-image";
+import { persistHostedEaImage } from "@/lib/ea-image-persist";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   SERVICE_UNAVAILABLE_MESSAGE,
@@ -126,12 +125,12 @@ function mapSubscriber(row: SubscriberRow): Subscriber {
   };
 }
 
-/** Full EA row for activate / single-EA reads — never silently drop mentor images. */
+/** Full EA row for activate / single-EA reads — images come from /ea-images. */
 function mapEa(row: EaRow): ManagedEa {
   return {
     id: row.id,
     name: row.name,
-    imageDataUrl: row.image_data_url,
+    imageDataUrl: hostedEaImageUrl(row.id),
     symbols: row.symbols ?? [],
     updatedAt: row.updated_at,
     mentorId: row.mentor_id ?? null,
@@ -221,9 +220,7 @@ function throwIfError(error: { message: string } | null, context: string) {
   );
 }
 
-/** Bulk /admin boot must never select image_data_url — 20+ mentor
- *  data-URLs (~2MB+) wedge PostgREST and leave mobile on Loading admin….
- *  Full images stay on findEaByIdDb / activate / Manage EAs edit. */
+/** Never select image_data_url — EA pictures are static /ea-images files. */
 const EA_ADMIN_LIST_COLUMNS =
   "id, name, symbols, updated_at, mentor_id" as const;
 
@@ -276,7 +273,6 @@ export async function fetchAdminState(
   return {
     mentors: ((mentors.data ?? []) as MentorRow[]).map(mapMentor),
     subscribers: ((subscribers.data ?? []) as SubscriberRow[]).map(mapSubscriber),
-    // No image blobs in bulk state — mapEaForAdminList keeps imageDataUrl null.
     eas: ((eas.data ?? []) as EaRow[]).map((row) =>
       mapEaForAdminList({ ...row, image_data_url: null }),
     ),
@@ -313,8 +309,7 @@ export async function persistAdminState(
     source: s.source ?? null,
   }));
   // EAs persist only via upsertManagedEaDb / Manage EAs — never from bulk
-  // AdminState PUT (bulk GET omits image_data_url; upserting here would
-  // either wipe mentor images or re-pull every blob and wedge PostgREST).
+  // AdminState PUT. Image blobs stay off Supabase.
   const licenseRows = state.licenseKeys.map((key) => ({
     id: key.id,
     code: key.code.trim().toUpperCase(),
@@ -495,14 +490,14 @@ async function upsertEaRows(
 export async function upsertManagedEaDb(ea: ManagedEa): Promise<ManagedEa> {
   const supabase = createAdminClient();
   const existing = await findEaByIdDb(ea.id);
-  // If Manage EAs form had a clipped-null preview, keep the stored mentor image.
-  const imageDataUrl = assertEaImageStoreable(
+  await persistHostedEaImage(
+    ea.id,
     ea.imageDataUrl ?? existing?.imageDataUrl ?? null,
   );
   const row = {
     id: ea.id,
     name: ea.name.trim(),
-    image_data_url: imageDataUrl,
+    image_data_url: null,
     symbols: ea.symbols,
     updated_at: ea.updatedAt || new Date().toISOString(),
     mentor_id: ea.mentorId,
@@ -1174,13 +1169,15 @@ export async function findEaByIdDb(
   const supabase = createAdminClient();
   const { data, error } = await supabase
     .from("le_eas")
-    .select(includeImage ? "*" : EA_ADMIN_LIST_COLUMNS)
+    .select(EA_ADMIN_LIST_COLUMNS)
     .eq("id", eaId)
     .maybeSingle();
   throwIfError(error, "find ea");
   if (!data) return null;
   const row = data as unknown as EaRow;
-  return mapEa(includeImage ? row : { ...row, image_data_url: null });
+  const ea = mapEa({ ...row, image_data_url: null });
+  if (!includeImage) return { ...ea, imageDataUrl: null };
+  return ea;
 }
 
 /**

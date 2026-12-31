@@ -3382,7 +3382,9 @@ export function RobotConsole() {
   const consoleTitle = activeEa?.name ?? "Lumoedge";
   const consoleHeroSrc =
     activeEa?.imageDataUrl || "/media/robot-console-hero-v4.jpg";
-  const consoleHeroIsData = Boolean(activeEa?.imageDataUrl);
+  const consoleHeroIsData = Boolean(
+    activeEa?.imageDataUrl?.startsWith("data:"),
+  );
 
   // No activated EA → ink while redirecting to signup cover (never show empty Add Robot shell)
   if (!sessionReady || !activeEa) {

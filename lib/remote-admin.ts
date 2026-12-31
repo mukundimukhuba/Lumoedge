@@ -252,7 +252,7 @@ export async function remoteUpsertEa(
   }
 }
 
-/** Full EA including image_data_url (admin list may clip oversized images). */
+/** Full EA including the hosted /ea-images picture path. */
 export async function remoteAdminFindEa(
   eaId: string,
 ): Promise<{ ok: boolean; ea?: ManagedEa | null; error?: string }> {
