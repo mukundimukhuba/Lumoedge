@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { findMentorByEmailDb } from "@/lib/admin-db";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 export async function GET(request: Request) {
@@ -23,7 +24,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Status failed",
+        error: publicCaughtError(error, "Status failed"),
       },
       { status: 500 },
     );

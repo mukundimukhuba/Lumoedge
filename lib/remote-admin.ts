@@ -10,6 +10,7 @@ import type {
   Subscriber,
   TradePush,
 } from "@/lib/admin-store";
+import { toPublicErrorMessage } from "@/lib/public-error";
 import { fetchWithTimeout } from "@/lib/with-timeout";
 
 export type BackendMode = "supabase" | "local" | "unknown";
@@ -31,7 +32,14 @@ function authAbortMessage(error: unknown): string {
   if (error instanceof Error && error.name === "AbortError") {
     return "Request timed out. Check your connection and try again.";
   }
-  return error instanceof Error ? error.message : "Network error";
+  return toPublicErrorMessage(
+    error instanceof Error ? error.message : "Network error",
+    "Network error",
+  );
+}
+
+function publicRemoteError(error: string | undefined, fallback: string) {
+  return toPublicErrorMessage(error ?? fallback, fallback);
 }
 
 function sleep(ms: number) {
@@ -67,7 +75,7 @@ export async function remoteProbeAdminSession(): Promise<{
       return {
         ok: false,
         backend: payload.backend ?? "unknown",
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         unauthorized:
           response.status === 401 ||
           response.status === 403 ||
@@ -117,7 +125,7 @@ async function loadAdminStateOnce(): Promise<{
       return {
         ok: false,
         backend: payload.backend ?? "unknown",
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         unauthorized:
           response.status === 401 ||
           response.status === 403 ||
@@ -197,14 +205,17 @@ export async function remoteSaveAdminState(
     if (!response.ok || !payload.ok || !payload.state) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, state: payload.state, session: payload.session };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -226,14 +237,17 @@ export async function remoteUpsertEa(
     if (!response.ok || !payload.ok || !payload.ea) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, ea: payload.ea };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -258,14 +272,17 @@ export async function remoteAdminFindEa(
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, ea: payload.ea ?? null };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -290,7 +307,7 @@ export async function remoteClaimDevice(input: {
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         message: payload.message,
       };
     }
@@ -298,7 +315,10 @@ export async function remoteClaimDevice(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -348,7 +368,7 @@ export async function remoteActivateLicense(input: {
     if (!response.ok || !payload.ok || !payload.key) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         message: payload.message,
       };
     }
@@ -356,7 +376,10 @@ export async function remoteActivateLicense(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -385,7 +408,7 @@ export async function remoteSignUp(input: {
     if (!response.ok || !payload.ok || !payload.mentor) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, mentor: payload.mentor };
@@ -420,7 +443,7 @@ export async function remoteForgotPassword(email: string): Promise<{
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, message: payload.message };
@@ -449,7 +472,7 @@ export async function remoteFindMentor(
       return {
         ok: false,
         mentor: null,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, mentor: payload.mentor ?? null };
@@ -457,7 +480,10 @@ export async function remoteFindMentor(
     return {
       ok: false,
       mentor: null,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -486,7 +512,7 @@ export async function remoteUpdateMentorStatus(input: {
     if (!response.ok || !payload.ok || !payload.mentor) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return {
@@ -497,7 +523,10 @@ export async function remoteUpdateMentorStatus(input: {
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -525,7 +554,7 @@ export async function remoteApproveAllPendingMentors(): Promise<{
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return {
@@ -537,7 +566,10 @@ export async function remoteApproveAllPendingMentors(): Promise<{
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -560,14 +592,17 @@ export async function remoteUpsertAccessRequest(input: {
     if (!response.ok || !payload.ok || !payload.subscriber) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, subscriber: payload.subscriber };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -593,7 +628,7 @@ export async function remoteFindSubscriber(
       return {
         ok: false,
         subscriber: null,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, subscriber: payload.subscriber ?? null };
@@ -601,7 +636,10 @@ export async function remoteFindSubscriber(
     return {
       ok: false,
       subscriber: null,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -624,14 +662,17 @@ export async function remoteUpdateSubscriberStatus(input: {
     if (!response.ok || !payload.ok || !payload.subscriber) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, subscriber: payload.subscriber };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -649,14 +690,17 @@ export async function remoteDeleteSubscriber(
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -679,14 +723,17 @@ export async function remoteClearSubscribers(): Promise<{
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, removed: payload.removed ?? 0 };
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -726,7 +773,7 @@ export async function remoteReactivateEmail(email: string): Promise<{
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         forbidden: response.status === 403,
       };
     }
@@ -739,7 +786,10 @@ export async function remoteReactivateEmail(email: string): Promise<{
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -787,7 +837,7 @@ export async function remoteGenerateUnlimitedBullKey(email: string): Promise<{
     if (!response.ok || !payload.ok || !payload.key) {
       return {
         ok: false,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
         message: payload.message,
       };
     }
@@ -801,7 +851,10 @@ export async function remoteGenerateUnlimitedBullKey(email: string): Promise<{
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }
@@ -828,7 +881,7 @@ export async function remoteKeyByCode(code: string): Promise<{
         ok: false,
         key: null,
         ea: null,
-        error: payload.error ?? `HTTP ${response.status}`,
+        error: publicRemoteError(payload.error, `HTTP ${response.status}`),
       };
     }
     return { ok: true, key: payload.key ?? null, ea: payload.ea ?? null };
@@ -837,7 +890,10 @@ export async function remoteKeyByCode(code: string): Promise<{
       ok: false,
       key: null,
       ea: null,
-      error: error instanceof Error ? error.message : "Network error",
+      error: publicRemoteError(
+        error instanceof Error ? error.message : "Network error",
+        "Network error",
+      ),
     };
   }
 }

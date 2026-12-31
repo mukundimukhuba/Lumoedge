@@ -3135,7 +3135,7 @@ export function RobotConsole() {
     void syncTradePush();
     const poll = window.setInterval(() => {
       void syncTradePush();
-    }, 1200);
+    }, 8000);
     return () => {
       cancelled = true;
       window.clearInterval(poll);

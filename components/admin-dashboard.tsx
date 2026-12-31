@@ -39,6 +39,7 @@ import {
   type SubscriberStatus,
 } from "@/lib/admin-store";
 import { compressEaImageFile } from "@/lib/ea-image";
+import { toPublicErrorMessage } from "@/lib/public-error";
 import {
   remoteAdminFindEa,
   remoteApproveAllPendingMentors,
@@ -127,9 +128,9 @@ function authErrorMessage(error: string | undefined) {
   ) {
     return "Admin load timed out. Sign in again.";
   }
-  return (
-    error ??
-    "Could not load admin state. Local fallback is disabled."
+  return toPublicErrorMessage(
+    error,
+    "Could not load admin state. Local fallback is disabled.",
   );
 }
 
@@ -2095,9 +2096,10 @@ export function AdminDashboard() {
       setUnlockError(
         error instanceof Error && error.name === "AbortError"
           ? "Sign-in timed out. Try again."
-          : error instanceof Error
-            ? error.message
-            : "Could not unlock admin.",
+          : toPublicErrorMessage(
+              error instanceof Error ? error.message : "Could not unlock admin.",
+              "Could not unlock admin.",
+            ),
       );
     }
     setUnlockBusy(false);

@@ -4,6 +4,7 @@ import {
   upsertBrokerConnectionDb,
 } from "@/lib/admin-db";
 import type { BrokerConnection } from "@/lib/admin-store";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 
@@ -28,7 +29,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Broker save failed",
+        error: publicCaughtError(error, "Broker save failed"),
       },
       { status: 500 },
     );
@@ -59,7 +60,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Broker remove failed",
+        error: publicCaughtError(error, "Broker remove failed"),
       },
       { status: 500 },
     );

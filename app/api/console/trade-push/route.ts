@@ -3,6 +3,7 @@ import {
   dismissTradePushDb,
   fetchPendingTradePushDb,
 } from "@/lib/admin-db";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 
@@ -20,7 +21,7 @@ export async function GET() {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Trade push failed",
+        error: publicCaughtError(error, "Trade push failed"),
       },
       { status: 500 },
     );
@@ -48,7 +49,7 @@ export async function PATCH(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "Dismiss failed",
+        error: publicCaughtError(error, "Dismiss failed"),
       },
       { status: 500 },
     );

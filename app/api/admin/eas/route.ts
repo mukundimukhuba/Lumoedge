@@ -6,6 +6,7 @@ import {
   upsertManagedEaDb,
 } from "@/lib/admin-db";
 import type { ManagedEa } from "@/lib/admin-store";
+import { publicCaughtError } from "@/lib/public-error";
 import { isAdminConfigured } from "@/lib/supabase/admin";
 
 /** Full EA (including image) for Manage EAs edit — list state may clip images. */
@@ -46,7 +47,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "EA lookup failed",
+        error: publicCaughtError(error, "EA lookup failed"),
       },
       { status: 500 },
     );
@@ -105,7 +106,7 @@ export async function PUT(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "EA save failed",
+        error: publicCaughtError(error, "EA save failed"),
       },
       { status: 500 },
     );
@@ -133,7 +134,7 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const existing = await findEaByIdDb(id);
+    const existing = await findEaByIdDb(id, { includeImage: false });
     if (!existing) {
       return NextResponse.json({ ok: true, removed: 0 });
     }
@@ -153,7 +154,7 @@ export async function DELETE(request: Request) {
     return NextResponse.json(
       {
         ok: false,
-        error: error instanceof Error ? error.message : "EA delete failed",
+        error: publicCaughtError(error, "EA delete failed"),
       },
       { status: 500 },
     );
